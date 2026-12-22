@@ -1,0 +1,182 @@
+import { memo } from 'react';
+import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
+import { Boxes, Cpu, Globe, Server, SquareDashed } from 'lucide-react';
+import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
+import {
+  COMPONENT_TYPES,
+  getComponentTypeDisplay,
+  getEnvironmentDisplay,
+} from '@/modules/inventory/constants';
+import type { ComponentLinkSummaryDto } from '@/modules/inventory/types';
+import { VISUAL_NODE_TYPES } from '@/modules/topology/constants';
+import type { NodeStyleData, VisualNodeType } from '@/modules/topology/types';
+import { useTopologyStore } from '@/stores';
+import { cn } from '@/utils/cn';
+
+export interface TopologyFlowNodeData extends Record<string, unknown> {
+  label: string;
+  customLabel: string | null;
+  visualType: VisualNodeType;
+  styleData: NodeStyleData;
+  linkedComponent: ComponentLinkSummaryDto | null;
+  isSearchMatch?: boolean;
+}
+
+export type TopologyFlowNode = Node<TopologyFlowNodeData, 'topologyNode'>;
+
+function VisualNodeTypeIcon({ visualType, color }: { visualType: VisualNodeType; color: string }) {
+  const props = { className: 'h-4 w-4 shrink-0', style: { color }, 'aria-hidden': true as const };
+  switch (visualType) {
+    case 'generic_server':
+      return <Server {...props} />;
+    case 'generic_device':
+      return <Cpu {...props} />;
+    case 'generic_service':
+      return <Boxes {...props} />;
+    case 'generic_external_entity':
+      return <Globe {...props} />;
+    case 'generic_custom_node':
+      return <SquareDashed {...props} />;
+  }
+}
+
+export const CustomTopologyNode = memo(function CustomTopologyNode({
+  id,
+  data,
+  selected,
+}: NodeProps<TopologyFlowNode>) {
+  const activeTool = useTopologyStore((s) => s.activeTool);
+  const visualizationMode = useTopologyStore((s) => s.visualizationMode);
+  const componentLabels = useTopologyStore((s) => s.displayConfig.componentLabels);
+  const beginInteraction = useTopologyStore((s) => s.beginInteraction);
+  const commitInteraction = useTopologyStore((s) => s.commitInteraction);
+  const updateNodesGeometryTransient = useTopologyStore((s) => s.updateNodesGeometryTransient);
+
+  const linked = data.linkedComponent;
+  const visualMeta = VISUAL_NODE_TYPES[data.visualType] ?? VISUAL_NODE_TYPES.generic_custom_node;
+  const linkedAccent = linked
+    ? COMPONENT_TYPES[linked.component_type]?.accentColor ?? visualMeta.accentColor
+    : visualMeta.accentColor;
+
+  // Use neutral border emphasis in Network Flow & Testing modes so edge colors remain unambiguous (Phase 6 Section 8.4)
+  const useNeutralBorder = visualizationMode !== 'infrastructure';
+  const isArchived = linked?.status === 'archived';
+  const displayName = linked ? data.customLabel || linked.name : data.label;
+  const subtitle = linked
+    ? getComponentTypeDisplay(linked.component_type, linked.custom_type_label)
+    : visualMeta.label;
+
+  const bgColor =
+    data.styleData.background_color || (isArchived ? '#f8fafc' : visualMeta.defaultBackground);
+  const borderColor =
+    data.styleData.border_color ||
+    (isArchived ? '#94a3b8' : useNeutralBorder ? '#cbd5e1' : linkedAccent);
+  const textColor = data.styleData.text_color || visualMeta.defaultText;
+  const borderStyle = data.styleData.border_style || (isArchived ? 'dashed' : 'solid');
+  const showHandles = selected || activeTool === 'connect';
+
+  return (
+    <div
+      data-testid={`topology-node-${id}`}
+      className={cn(
+        'group relative flex h-full w-full flex-col justify-center rounded-lg border-2 px-3 py-2 shadow-xs transition-shadow',
+        selected ? 'ring-2 ring-blue-500/40 shadow-md' : 'hover:shadow-sm',
+        data.isSearchMatch ? 'ring-2 ring-amber-400' : '',
+        isArchived ? 'opacity-85' : '',
+      )}
+      style={{
+        backgroundColor: bgColor,
+        borderColor,
+        borderStyle,
+        color: textColor,
+      }}
+    >
+      <NodeResizer
+        isVisible={Boolean(selected) && activeTool === 'select'}
+        minWidth={100}
+        minHeight={52}
+        lineClassName="border-blue-500"
+        handleClassName="h-2.5 w-2.5 rounded-xs border border-white bg-blue-600"
+        onResizeStart={() => beginInteraction()}
+        onResize={(_event, params) => {
+          updateNodesGeometryTransient([
+            {
+              id,
+              positionX: Math.round(params.x * 100) / 100,
+              positionY: Math.round(params.y * 100) / 100,
+              width: Math.round(params.width * 100) / 100,
+              height: Math.round(params.height * 100) / 100,
+            },
+          ]);
+        }}
+        onResizeEnd={() => commitInteraction()}
+      />
+
+      <div className="flex items-center gap-2 overflow-hidden">
+        <span
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
+          style={{ backgroundColor: `${linkedAccent}18` }}
+        >
+          {linked ? (
+            <ComponentTypeIcon type={linked.component_type} />
+          ) : (
+            <VisualNodeTypeIcon visualType={data.visualType} color={visualMeta.accentColor} />
+          )}
+        </span>
+        <div className="min-w-0 flex-1">
+          {componentLabels.showName ? (
+            <div className="flex items-center gap-1.5">
+              <span className="truncate text-xs font-semibold leading-tight">{displayName}</span>
+              {isArchived ? (
+                <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-amber-800">
+                  Archived
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {componentLabels.showType ? (
+            <div className="truncate text-[10px] text-slate-500">{subtitle}</div>
+          ) : null}
+          {linked && componentLabels.showHostname && linked.hostname ? (
+            <div className="truncate font-mono text-[10px] text-slate-500">{linked.hostname}</div>
+          ) : null}
+          {linked &&
+          ((componentLabels.showPrimaryIp && linked.primary_ip) ||
+            (componentLabels.showEnvironment && linked.environment !== 'unspecified')) ? (
+            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] text-slate-600">
+              {componentLabels.showPrimaryIp && linked.primary_ip ? (
+                <span className="font-mono font-medium">{linked.primary_ip}</span>
+              ) : null}
+              {componentLabels.showEnvironment && linked.environment !== 'unspecified' ? (
+                <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-600">
+                  {getEnvironmentDisplay(linked.environment, linked.custom_environment_label)}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {/* Directional handles for connecting nodes */}
+      {(
+        [
+          { type: 'target' as const, position: Position.Left, id: 'in-left' },
+          { type: 'source' as const, position: Position.Right, id: 'out-right' },
+          { type: 'target' as const, position: Position.Top, id: 'in-top' },
+          { type: 'source' as const, position: Position.Bottom, id: 'out-bottom' },
+        ] as const
+      ).map((h) => (
+        <Handle
+          key={h.id}
+          id={h.id}
+          type={h.type}
+          position={h.position}
+          className={cn(
+            '!h-2.5 !w-2.5 !border-2 !border-white !bg-blue-600 transition-opacity',
+            showHandles ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        />
+      ))}
+    </div>
+  );
+});
