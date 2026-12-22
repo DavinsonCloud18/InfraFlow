@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db
@@ -79,6 +79,16 @@ def archive_zone(zone_id: str, db: Session = Depends(get_db)) -> ZoneDetailRespo
 @router.post("/{zone_id}/restore", response_model=ZoneDetailResponse, summary="Restore a zone")
 def restore_zone(zone_id: str, db: Session = Depends(get_db)) -> ZoneDetailResponse:
     return ZoneService(db).restore_zone(zone_id)
+
+
+@router.delete(
+    "/{zone_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Permanently delete an archived zone",
+)
+def delete_archived_zone(zone_id: str, db: Session = Depends(get_db)) -> Response:
+    ZoneService(db).delete_archived_zone(zone_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

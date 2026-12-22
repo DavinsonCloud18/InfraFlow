@@ -84,6 +84,7 @@ export function GlobalSearchModal({
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       onClose();
       return;
     }
@@ -110,7 +111,7 @@ export function GlobalSearchModal({
       aria-modal="true"
       aria-label="Global search"
       onKeyDown={handleKeyDown}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/45 px-4 pt-16"
+      className="fixed inset-0 z-[60] flex items-start justify-center bg-slate-900/45 px-4 pt-16"
     >
       <div className="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">

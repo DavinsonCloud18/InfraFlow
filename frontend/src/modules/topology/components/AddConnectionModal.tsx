@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Plus, Search, X } from 'lucide-react';
 import { ConnectionFormModal } from '@/modules/connections/components/ConnectionFormModal';
@@ -33,6 +33,13 @@ export function AddConnectionModal({
   const [showCreateForm, setShowCreateForm] = useState(mode === 'create-from-edge');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setShowCreateForm(mode === 'create-from-edge');
+      setErrorMessage(null);
+    }
+  }, [isOpen, mode]);
+
   const connectionsQuery = useQuery({
     queryKey: ['connections', 'picker', search, lockedEndpoints],
     queryFn: () =>
@@ -44,12 +51,17 @@ export function AddConnectionModal({
         page: 1,
         page_size: 50,
       }),
-    enabled: isOpen && !showCreateForm && mode !== 'create-from-edge',
+    enabled: isOpen,
   });
 
   if (!isOpen) return null;
 
-  if ((showCreateForm || mode === 'create-from-edge') && onCreateAndAdd) {
+  const matchingConnections = connectionsQuery.data?.items ?? [];
+  const hasExistingForLockedPair =
+    Boolean(lockedEndpoints?.sourceComponentId && lockedEndpoints?.destinationComponentId) &&
+    matchingConnections.length > 0;
+
+  if ((showCreateForm || (mode === 'create-from-edge' && !hasExistingForLockedPair)) && onCreateAndAdd) {
     return (
       <ConnectionFormModal
         isOpen={true}
@@ -58,6 +70,10 @@ export function AddConnectionModal({
         title="Document Infrastructure Connection"
         submitLabel="Create & Link Connection"
         isSubmitting={isBusy}
+        onSelectExisting={(connId) => {
+          setShowCreateForm(false);
+          void handleSelect(connId);
+        }}
         onClose={() => {
           setShowCreateForm(false);
           onClose();
@@ -71,6 +87,12 @@ export function AddConnectionModal({
   }
 
   const componentSet = new Set(diagramComponentIds);
+  const sortedConnections = [...matchingConnections].sort((a, b) => {
+    const aReady = componentSet.has(a.source_component_id) && componentSet.has(a.destination_component_id);
+    const bReady = componentSet.has(b.source_component_id) && componentSet.has(b.destination_component_id);
+    if (aReady !== bReady) return aReady ? -1 : 1;
+    return 0;
+  });
 
   const handleSelect = async (connectionId: string) => {
     setErrorMessage(null);
@@ -133,7 +155,7 @@ export function AddConnectionModal({
               />
             </div>
 
-            {onCreateAndAdd ? (
+            {onCreateAndAdd && !hasExistingForLockedPair ? (
               <button
                 type="button"
                 onClick={() => setShowCreateForm(true)}
@@ -145,18 +167,35 @@ export function AddConnectionModal({
             ) : null}
           </div>
 
+          {hasExistingForLockedPair ? (
+            <p className="rounded-md border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] text-blue-800">
+              An active connection already exists between these servers. Select it below to link
+              this arrow (no duplicate connection needed).
+            </p>
+          ) : null}
+
           <div className="flex-1 overflow-y-auto rounded-lg border border-border bg-background">
             {connectionsQuery.isPending ? (
               <p className="p-5 text-center text-xs text-muted-foreground">
                 Loading active connections...
               </p>
-            ) : (connectionsQuery.data?.items.length ?? 0) === 0 ? (
-              <p className="p-5 text-center text-xs text-muted-foreground">
-                No matching active connections found.
-              </p>
+            ) : sortedConnections.length === 0 ? (
+              <div className="space-y-2 p-6 text-center text-xs text-muted-foreground">
+                <p>No matching active connections found.</p>
+                {onCreateAndAdd ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateForm(true)}
+                    className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Create New Connection
+                  </button>
+                ) : null}
+              </div>
             ) : (
               <ul className="divide-y divide-border">
-                {connectionsQuery.data?.items.map((conn) => {
+                {sortedConnections.map((conn) => {
                   const hasSrc = componentSet.has(conn.source_component_id);
                   const hasDst = componentSet.has(conn.destination_component_id);
                   const canAdd = hasSrc && hasDst;
@@ -187,6 +226,11 @@ export function AddConnectionModal({
                             </p>
                           ) : null}
                         </div>
+                        {canAdd ? (
+                          <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                            Ready on canvas
+                          </span>
+                        ) : null}
                       </button>
                     </li>
                   );

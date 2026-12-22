@@ -1,11 +1,16 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ExternalLink, Pencil, RotateCcw, X } from 'lucide-react';
+import { Archive, ExternalLink, Pencil, RotateCcw, Trash2, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
 import { getEnvironmentDisplay } from '@/modules/inventory/constants';
 import { getZoneDefaultColor, getZoneTypeLabel } from '@/modules/zones/constants';
-import { archiveZone, getZone, restoreZone } from '@/modules/zones/services/zonesApi';
+import {
+  archiveZone,
+  deleteArchivedZone,
+  getZone,
+  restoreZone,
+} from '@/modules/zones/services/zonesApi';
 import type { ZoneDetailDto } from '@/modules/zones/types';
 
 interface ZoneDetailDrawerProps {
@@ -23,6 +28,8 @@ export function ZoneDetailDrawer({
 }: ZoneDetailDrawerProps) {
   const queryClient = useQueryClient();
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const detailQuery = useQuery({
     queryKey: ['zones', 'detail', zoneId],
@@ -46,7 +53,25 @@ export function ZoneDetailDrawer({
 
   const restoreMutation = useMutation({
     mutationFn: () => restoreZone(zoneId!),
-    onSuccess: () => invalidateAll(),
+    onSuccess: () => {
+      setConfirmPermanentDelete(false);
+      setDeleteError(null);
+      invalidateAll();
+    },
+  });
+
+  const permanentDeleteMutation = useMutation({
+    mutationFn: () => deleteArchivedZone(zoneId!),
+    onSuccess: () => {
+      setConfirmPermanentDelete(false);
+      setDeleteError(null);
+      invalidateAll();
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      onClose();
+    },
+    onError: (err) => {
+      setDeleteError(err instanceof Error ? err.message : 'Failed to permanently delete zone.');
+    },
   });
 
   if (!zoneId) return null;
@@ -57,7 +82,7 @@ export function ZoneDetailDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Zone details"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/35"
+      className="fixed inset-0 z-40 flex justify-end bg-slate-900/35"
     >
       <div className="flex h-full w-full max-w-lg flex-col border-l border-border bg-card shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -133,16 +158,65 @@ export function ZoneDetailDrawer({
                     </button>
                   )
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => restoreMutation.mutate()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Restore
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => restoreMutation.mutate()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Restore
+                    </button>
+
+                    {confirmPermanentDelete ? (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
+                        <span className="font-medium text-red-800">
+                          Delete permanently? Cannot be undone.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => permanentDeleteMutation.mutate()}
+                          disabled={permanentDeleteMutation.isPending}
+                          className="rounded bg-destructive px-2 py-0.5 font-medium text-white hover:bg-destructive/90 disabled:opacity-50"
+                        >
+                          {permanentDeleteMutation.isPending ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmPermanentDelete(false);
+                            setDeleteError(null);
+                          }}
+                          className="rounded border border-border bg-card px-2 py-0.5 text-foreground"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setConfirmPermanentDelete(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete Permanently
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
+
+              {deleteError ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                >
+                  {deleteError}
+                </div>
+              ) : null}
 
               <section className="rounded-lg border border-border bg-background p-4">
                 <dl className="grid grid-cols-2 gap-3 text-xs">

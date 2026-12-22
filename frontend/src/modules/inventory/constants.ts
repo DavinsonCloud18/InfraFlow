@@ -73,6 +73,7 @@ export const COMPONENT_TYPE_LIST: ComponentTypeMeta[] = Object.values(COMPONENT_
 
 export const ENVIRONMENT_OPTIONS: { value: EnvironmentType; label: string }[] = [
   { value: 'production', label: 'Production' },
+  { value: 'preproduction', label: 'PreProduction' },
   { value: 'staging', label: 'Staging' },
   { value: 'uat', label: 'UAT' },
   { value: 'development', label: 'Development' },

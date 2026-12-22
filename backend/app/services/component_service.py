@@ -23,6 +23,8 @@ from app.schemas.component import (
     IPAddressUpdateInput,
     LinkedDiagramRef,
     PaginatedComponentsResponse,
+    SmartAddComponentsRequest,
+    SmartAddComponentsResponse,
     SortOrder,
     parse_and_normalize_ip,
 )
@@ -281,6 +283,60 @@ class ComponentService:
             )
         return _to_detail_response(loaded)
 
+    def smart_add_components(
+        self, payload: SmartAddComponentsRequest
+    ) -> SmartAddComponentsResponse:
+        """Atomically create multiple similar components with distinct names and IPs."""
+        created_ids: list[str] = []
+        try:
+            for item in payload.items:
+                ip_list = (
+                    [
+                        IPAddressCreateInput(
+                            address=item.ip_address,
+                            label=item.ip_label,
+                            is_primary=True,
+                        )
+                    ]
+                    if item.ip_address
+                    else []
+                )
+                comp_req = ComponentCreateRequest(
+                    name=item.name,
+                    component_type=payload.component_type,
+                    custom_type_label=payload.custom_type_label,
+                    hostname=item.hostname,
+                    description=payload.description,
+                    purpose=payload.purpose,
+                    environment=payload.environment,
+                    custom_environment_label=payload.custom_environment_label,
+                    zone_id=payload.zone_id,
+                    operating_system=payload.operating_system,
+                    cpu_cores=payload.cpu_cores,
+                    memory_gb=payload.memory_gb,
+                    storage_gb=payload.storage_gb,
+                    additional_specs=payload.additional_specs,
+                    owner=payload.owner,
+                    ip_addresses=ip_list,
+                )
+                comp = self.create_component_in_session(comp_req)
+                created_ids.append(comp.id)
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
+
+        created_summaries: list[ComponentSummaryResponse] = []
+        for comp_id in created_ids:
+            loaded = self._repo.get_by_id_with_details(comp_id)
+            if loaded is not None:
+                created_summaries.append(_to_summary_response(loaded))
+
+        return SmartAddComponentsResponse(
+            created_count=len(created_summaries),
+            items=created_summaries,
+        )
+
     def get_component(self, component_id: str) -> ComponentDetailResponse:
         component = self._repo.get_by_id_with_details(component_id)
         if component is None:
@@ -398,6 +454,101 @@ class ComponentService:
 
         refreshed = self._repo.get_by_id_with_details(component_id)
         return _to_detail_response(refreshed or component)
+
+    def delete_archived_component(self, component_id: str) -> None:
+        """Permanently delete an archived component after safely releasing all FK references."""
+        from sqlalchemy import delete, or_, select, update
+
+        from app.models.connection import Connection
+        from app.models.diagram import DiagramEdge, DiagramNode
+        from app.models.discovery import DiscoveryHost, DiscoveryImportRecord
+        from app.models.network_test import NetworkTest
+
+        component = self._repo.get_by_id_with_details(component_id)
+        if component is None:
+            raise InfraFlowError(
+                "Infrastructure component not found.",
+                code="COMPONENT_NOT_FOUND",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if component.status != "archived":
+            raise InfraFlowError(
+                "Only archived components can be permanently deleted. Archive the component first.",
+                code="MUST_BE_ARCHIVED_BEFORE_DELETE",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Check connections referencing this component
+        linked_conns = list(
+            self._session.scalars(
+                select(Connection).where(
+                    or_(
+                        Connection.source_component_id == component_id,
+                        Connection.destination_component_id == component_id,
+                    )
+                )
+            )
+        )
+        active_conns = [c for c in linked_conns if c.status == "active"]
+        if active_conns:
+            raise InfraFlowError(
+                f"Cannot permanently delete component while {len(active_conns)} active connection(s) "
+                "still reference it. Archive or remove those connections first.",
+                code="COMPONENT_HAS_ACTIVE_CONNECTIONS",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        try:
+            # Release archived connections referencing this component
+            if linked_conns:
+                conn_ids = [c.id for c in linked_conns]
+                self._session.execute(
+                    update(DiagramEdge)
+                    .where(DiagramEdge.connection_id.in_(conn_ids))
+                    .values(connection_id=None)
+                )
+                self._session.execute(
+                    update(NetworkTest)
+                    .where(NetworkTest.connection_id.in_(conn_ids))
+                    .values(connection_id=None, connection_port_id=None)
+                )
+                for conn in linked_conns:
+                    self._session.delete(conn)
+
+            # Unlink visual diagram nodes (preserving diagram layout)
+            self._session.execute(
+                update(DiagramNode)
+                .where(DiagramNode.component_id == component_id)
+                .values(component_id=None)
+            )
+            # Nullify historical network test component refs
+            self._session.execute(
+                update(NetworkTest)
+                .where(NetworkTest.execution_component_id == component_id)
+                .values(execution_component_id=None)
+            )
+            self._session.execute(
+                update(NetworkTest)
+                .where(NetworkTest.target_component_id == component_id)
+                .values(target_component_id=None)
+            )
+            # Release discovery references
+            self._session.execute(
+                update(DiscoveryHost)
+                .where(DiscoveryHost.inventory_match_id == component_id)
+                .values(inventory_match_id=None)
+            )
+            self._session.execute(
+                delete(DiscoveryImportRecord).where(
+                    DiscoveryImportRecord.component_id == component_id
+                )
+            )
+
+            self._session.delete(component)
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise
 
     def add_ip_address(
         self, component_id: str, payload: IPAddressCreateInput

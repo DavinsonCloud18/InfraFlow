@@ -229,8 +229,46 @@ class ConnectionService:
 
         return src, dst
 
+    def _validate_no_duplicate_active_connection(
+        self,
+        source_id: str,
+        dest_id: str,
+        *,
+        source_name: str | None = None,
+        dest_name: str | None = None,
+        exclude_connection_id: str | None = None,
+    ) -> None:
+        from sqlalchemy import select
+
+        stmt = select(Connection).where(
+            Connection.source_component_id == source_id,
+            Connection.destination_component_id == dest_id,
+            Connection.status == "active",
+        )
+        if exclude_connection_id is not None:
+            stmt = stmt.where(Connection.id != exclude_connection_id)
+
+        existing = self._session.scalars(stmt).first()
+        if existing is not None:
+            src_label = source_name or source_id
+            dst_label = dest_name or dest_id
+            raise InfraFlowError(
+                f"An active connection from '{src_label}' to '{dst_label}' already exists. "
+                "Edit the existing connection to add more ports instead of creating a duplicate.",
+                code="DUPLICATE_CONNECTION",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
     def create_connection_in_session(self, payload: ConnectionCreateRequest) -> Connection:
-        self._validate_endpoints(payload.source_component_id, payload.destination_component_id)
+        src, dst = self._validate_endpoints(
+            payload.source_component_id, payload.destination_component_id
+        )
+        self._validate_no_duplicate_active_connection(
+            payload.source_component_id,
+            payload.destination_component_id,
+            source_name=src.name,
+            dest_name=dst.name,
+        )
         now = utc_now()
         conn = Connection(
             id=f"conn_{uuid4().hex[:16]}",
@@ -300,7 +338,7 @@ class ConnectionService:
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
-        self._validate_endpoints(
+        src, dst = self._validate_endpoints(
             payload.source_component_id,
             payload.destination_component_id,
             allow_existing_archived_pair=(
@@ -308,6 +346,14 @@ class ConnectionService:
                 conn.destination_component_id,
             ),
         )
+        if conn.status == "active":
+            self._validate_no_duplicate_active_connection(
+                payload.source_component_id,
+                payload.destination_component_id,
+                source_name=src.name,
+                dest_name=dst.name,
+                exclude_connection_id=conn.id,
+            )
 
         now = utc_now()
         try:
@@ -384,6 +430,13 @@ class ConnectionService:
                 status_code=status.HTTP_404_NOT_FOUND,
             )
         if conn.status != "active":
+            self._validate_no_duplicate_active_connection(
+                conn.source_component_id,
+                conn.destination_component_id,
+                source_name=conn.source_component.name,
+                dest_name=conn.destination_component.name,
+                exclude_connection_id=conn.id,
+            )
             now = utc_now()
             conn.status = "active"
             conn.archived_at = None
@@ -392,3 +445,41 @@ class ConnectionService:
 
         refreshed = self._repo.get_by_id_with_details(connection_id)
         return _to_detail(refreshed or conn)
+
+    def delete_archived_connection(self, connection_id: str) -> None:
+        """Permanently delete an archived connection after releasing diagram and test FKs."""
+        from sqlalchemy import update
+
+        from app.models.diagram import DiagramEdge
+        from app.models.network_test import NetworkTest
+
+        conn = self._repo.get_by_id_with_details(connection_id)
+        if conn is None:
+            raise InfraFlowError(
+                "Connection not found.",
+                code="CONNECTION_NOT_FOUND",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if conn.status != "archived":
+            raise InfraFlowError(
+                "Only archived connections can be permanently deleted. Archive the connection first.",
+                code="MUST_BE_ARCHIVED_BEFORE_DELETE",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            self._session.execute(
+                update(DiagramEdge)
+                .where(DiagramEdge.connection_id == connection_id)
+                .values(connection_id=None)
+            )
+            self._session.execute(
+                update(NetworkTest)
+                .where(NetworkTest.connection_id == connection_id)
+                .values(connection_id=None, connection_port_id=None)
+            )
+            self._session.delete(conn)
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise

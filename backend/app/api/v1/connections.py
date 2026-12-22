@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.dependencies import get_db
@@ -132,6 +132,19 @@ def restore_connection(
     db: Session = Depends(get_db),
 ) -> ConnectionDetailResponse:
     return ConnectionService(db).restore_connection(connection_id)
+
+
+@router.delete(
+    "/{connection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Permanently delete an archived connection",
+)
+def delete_archived_connection(
+    connection_id: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    ConnectionService(db).delete_archived_connection(connection_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

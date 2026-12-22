@@ -203,7 +203,7 @@ export function ConnectionsPage({
                   <td className="px-4 py-2.5">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold text-foreground">
-                        {conn.name || `${conn.source_component_name} → ${conn.destination_component_name}`}
+                        {conn.name || conn.purpose || 'Direct connection'}
                       </span>
                       {conn.requires_attention ? (
                         <span
@@ -215,7 +215,7 @@ export function ConnectionsPage({
                         </span>
                       ) : null}
                     </div>
-                    {conn.purpose ? (
+                    {conn.name && conn.purpose ? (
                       <div className="text-[11px] text-muted-foreground">{conn.purpose}</div>
                     ) : null}
                   </td>
@@ -249,6 +249,10 @@ export function ConnectionsPage({
         mode="create"
         isSubmitting={createMutation.isPending}
         onClose={() => setIsCreateOpen(false)}
+        onSelectExisting={(connId) => {
+          setIsCreateOpen(false);
+          setSelectedId(connId);
+        }}
         onSubmit={async (payload) => {
           await createMutation.mutateAsync(payload);
         }}

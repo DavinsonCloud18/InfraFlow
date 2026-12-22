@@ -32,6 +32,9 @@ export const edgeStyleDataSchema = z.object({
   stroke_color: z.string().nullable().optional(),
   stroke_width: z.number().nullable().optional(),
   stroke_style: strokeStyleSchema.nullable().optional(),
+  curve_offset: z.number().nullable().optional(),
+  label_offset_x: z.number().nullable().optional(),
+  label_offset_y: z.number().nullable().optional(),
 });
 
 export const annotationStyleDataSchema = z.object({

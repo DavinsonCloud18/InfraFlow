@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpDown, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { ArrowUpDown, ChevronLeft, ChevronRight, Copy, Plus, Search, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ComponentDetailDrawer } from '@/modules/inventory/components/ComponentDetailDrawer';
 import { ComponentFormModal } from '@/modules/inventory/components/ComponentFormModal';
 import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
+import { SmartAddComponentsModal } from '@/modules/inventory/components/SmartAddComponentsModal';
 import {
   COMPONENT_TYPE_LIST,
   ENVIRONMENT_OPTIONS,
@@ -13,6 +14,7 @@ import {
 } from '@/modules/inventory/constants';
 import {
   createComponent,
+  getComponent,
   listComponents,
   updateComponent,
 } from '@/modules/inventory/services/componentsApi';
@@ -29,6 +31,16 @@ interface InventoryPageProps {
   initialSelectedComponentId?: string | null;
   onClearInitialSelection?: () => void;
   onOpenDiagram: (diagramId: string) => void;
+}
+
+function suggestDuplicateName(name: string): string {
+  const match = name.match(/^(.*?)(\d+)$/);
+  if (match) {
+    const [, prefix, digits] = match;
+    const nextNum = String(Number(digits) + 1).padStart(digits.length, '0');
+    return `${prefix}${nextNum}`;
+  }
+  return `${name} (Copy)`;
 }
 
 export function InventoryPage({
@@ -50,7 +62,25 @@ export function InventoryPage({
     initialSelectedComponentId,
   );
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isSmartAddOpen, setIsSmartAddOpen] = useState(false);
+  const [duplicateTemplate, setDuplicateTemplate] = useState<ComponentDetailDto | null>(null);
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
   const [editingComponent, setEditingComponent] = useState<ComponentDetailDto | null>(null);
+
+  const handleDuplicateComponent = async (componentId: string) => {
+    setDuplicatingId(componentId);
+    try {
+      const detail = await getComponent(componentId);
+      setDuplicateTemplate({
+        ...detail,
+        name: suggestDuplicateName(detail.name),
+        hostname: null,
+        ip_addresses: [],
+      });
+    } finally {
+      setDuplicatingId(null);
+    }
+  };
 
   const activeDetailId = selectedDetailId ?? initialSelectedComponentId;
 
@@ -130,14 +160,24 @@ export function InventoryPage({
             Authoritative registry of infrastructure assets, specifications, and IP addresses.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setIsCreateOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Component
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsSmartAddOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-2 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            Smart Add
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsCreateOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3.5 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Add Component
+          </button>
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -267,24 +307,25 @@ export function InventoryPage({
                 <th className="px-4 py-2.5">Primary IP</th>
                 <th className="px-4 py-2.5">Diagrams</th>
                 <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {listQuery.isPending ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
                     Loading infrastructure inventory...
                   </td>
                 </tr>
               ) : listQuery.isError ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-destructive">
+                  <td colSpan={7} className="px-4 py-8 text-center text-destructive">
                     Failed to load inventory. Check that the local backend is running.
                   </td>
                 </tr>
               ) : data && data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                     <p>{getEmptyMessage()}</p>
                     {hasFilters ? (
                       <button
@@ -350,6 +391,22 @@ export function InventoryPage({
                         {item.status === 'active' ? 'Active' : 'Archived'}
                       </Badge>
                     </td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        aria-label={`Duplicate ${item.name}`}
+                        title="Duplicate component specs with a new IP"
+                        disabled={duplicatingId === item.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDuplicateComponent(item.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        <Copy className="h-3 w-3" aria-hidden="true" />
+                        Duplicate
+                      </button>
+                    </td>
                   </tr>
                 ))
               )}
@@ -389,6 +446,31 @@ export function InventoryPage({
           </div>
         ) : null}
       </div>
+
+      {/* Smart Add Multiple Similar Components Modal */}
+      <SmartAddComponentsModal
+        open={isSmartAddOpen}
+        onClose={() => setIsSmartAddOpen(false)}
+        onCreated={() => {
+          invalidateAll();
+          void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        }}
+      />
+
+      {/* Duplicate Component Modal (pre-filled from existing specs with cleared IP/hostname) */}
+      <ComponentFormModal
+        isOpen={Boolean(duplicateTemplate)}
+        mode="create"
+        initialData={duplicateTemplate}
+        title="Duplicate Infrastructure Component"
+        submitLabel="Create Duplicate"
+        isSubmitting={createMutation.isPending}
+        onClose={() => setDuplicateTemplate(null)}
+        onSubmitCreate={async (payload) => {
+          await createMutation.mutateAsync(payload);
+          setDuplicateTemplate(null);
+        }}
+      />
 
       {/* Create Component Modal */}
       <ComponentFormModal

@@ -268,4 +268,40 @@ describe('Phase 8 Dashboard, Global Search, Navigation & Settings', () => {
     expect(usePreferencesStore.getState().theme).toBe('light');
     expect(toggleBtn).toHaveAttribute('aria-label', 'Switch to night mode');
   });
+
+  it('closes only the topmost open modal when pressing Escape', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/health')) {
+        return jsonResponse({
+          status: 'ok',
+          application: 'InfraFlow API',
+          version: '0.1.0',
+          environment: 'development',
+          timestamp: '2026-12-22T10:00:00Z',
+          database: {
+            status: 'ok',
+            dialect: 'sqlite',
+            foreign_keys_enabled: true,
+            journal_mode: 'wal',
+          },
+        });
+      }
+      if (url.includes('/dashboard/overview')) return jsonResponse(mockDashboardOverview);
+      if (url.includes('/search')) return jsonResponse({ query: '', total: 0, items: [] });
+      return jsonResponse({});
+    });
+
+    renderWithQuery(<App />);
+    await screen.findByTestId('dashboard-page');
+
+    // Open Global Search modal via Ctrl+K, then press Escape -> closes it cleanly
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(await screen.findByRole('dialog', { name: 'Global search' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Global search' })).not.toBeInTheDocument();
+    });
+  });
 });

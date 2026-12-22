@@ -90,6 +90,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const setSelectionClearedNotice = useTopologyStore((s) => s.setSelectionClearedNotice);
   const addNode = useTopologyStore((s) => s.addNode);
   const addEdge = useTopologyStore((s) => s.addEdge);
+  const reconnectEdge = useTopologyStore((s) => s.reconnectEdge);
   const setActiveTool = useTopologyStore((s) => s.setActiveTool);
   const beginInteraction = useTopologyStore((s) => s.beginInteraction);
   const commitInteraction = useTopologyStore((s) => s.commitInteraction);
@@ -418,6 +419,20 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
     [addEdge],
   );
 
+  const handleReconnect = useCallback(
+    (oldEdge: TopologyFlowEdge, newConnection: Connection) => {
+      if (!newConnection.source || !newConnection.target) return;
+      if (
+        newConnection.source.startsWith(ZONE_NODE_PREFIX) ||
+        newConnection.target.startsWith(ZONE_NODE_PREFIX)
+      ) {
+        return;
+      }
+      reconnectEdge(oldEdge.id, newConnection.source, newConnection.target);
+    },
+    [reconnectEdge],
+  );
+
   const handlePaneClick = useCallback(
     (event: React.MouseEvent) => {
       if (activeTool === 'add-node') {
@@ -460,6 +475,9 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         onConnect={handleConnect}
+        onReconnect={handleReconnect}
+        edgesReconnectable={activeTool === 'select' && !spacePressed}
+        reconnectRadius={20}
         onNodeDragStart={() => beginInteraction()}
         onNodeDragStop={() => commitInteraction()}
         onPaneClick={handlePaneClick}

@@ -42,12 +42,43 @@ export function App() {
     return () => mq.removeEventListener?.('change', onChange);
   }, [theme]);
 
-  // Global Ctrl+K / Cmd+K shortcut for unified search
+  // Global Ctrl+K / Cmd+K shortcut for unified search, and Escape to close topmost open modal/drawer
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setIsGlobalSearchOpen((prev) => !prev);
+        return;
+      }
+
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        const dialogs = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+        );
+        if (dialogs.length === 0) return;
+
+        // Pick the topmost open modal by z-index (tie-broken by deepest/latest in DOM)
+        let topmost = dialogs[0];
+        let maxScore = -Infinity;
+        dialogs.forEach((el, idx) => {
+          const z = Number.parseInt(window.getComputedStyle(el).zIndex, 10);
+          const safeZ = Number.isFinite(z) ? z : 0;
+          const score = safeZ * 10000 + idx;
+          if (score >= maxScore) {
+            maxScore = score;
+            topmost = el;
+          }
+        });
+
+        const closeBtn = topmost.querySelector<HTMLButtonElement>(
+          'button[aria-label^="Close"]',
+        );
+        if (closeBtn && !closeBtn.disabled) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          closeBtn.click();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);

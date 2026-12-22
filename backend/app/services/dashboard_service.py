@@ -41,6 +41,7 @@ _COMPONENT_TYPE_LABELS: dict[str, str] = {
 
 _ENVIRONMENT_LABELS: dict[str, str] = {
     "production": "Production",
+    "preproduction": "PreProduction",
     "staging": "Staging",
     "uat": "UAT",
     "development": "Development",

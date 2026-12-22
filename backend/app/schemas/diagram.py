@@ -92,11 +92,21 @@ class EdgeStyleData(BaseModel):
     stroke_color: str | None = None
     stroke_width: float | None = Field(default=None, ge=1.0, le=8.0)
     stroke_style: StrokeStyle | None = None
+    curve_offset: float | None = Field(default=None, ge=-600.0, le=600.0)
+    label_offset_x: float | None = Field(default=None, ge=-400.0, le=400.0)
+    label_offset_y: float | None = Field(default=None, ge=-400.0, le=400.0)
 
     @field_validator("stroke_color")
     @classmethod
     def check_color(cls, v: str | None) -> str | None:
         return _validate_color(v)
+
+    @field_validator("curve_offset", "label_offset_x", "label_offset_y")
+    @classmethod
+    def check_offset_finite(cls, v: float | None) -> float | None:
+        if v is None:
+            return None
+        return _validate_finite(v, "edge offset")
 
 
 class AnnotationStyleData(BaseModel):

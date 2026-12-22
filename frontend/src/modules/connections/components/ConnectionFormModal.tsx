@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useFieldArray, useForm } from 'react-hook-form';
-import { Plus, Trash2, X } from 'lucide-react';
-import { PROTOCOL_OPTIONS } from '@/modules/connections/constants';
+import { AlertTriangle, CheckCircle2, ExternalLink, Plus, Trash2, X } from 'lucide-react';
+import { formatConnectionPortsLabel, PROTOCOL_OPTIONS } from '@/modules/connections/constants';
 import {
   connectionFormSchema,
   type ConnectionFormValues,
 } from '@/modules/connections/schemas/connection';
-import type { SaveConnectionPayload } from '@/modules/connections/services/connectionsApi';
+import {
+  listConnections,
+  type SaveConnectionPayload,
+} from '@/modules/connections/services/connectionsApi';
 import type { ConnectionDetailDto } from '@/modules/connections/types';
 import { listComponents } from '@/modules/inventory/services/componentsApi';
 
@@ -22,6 +25,7 @@ interface ConnectionFormModalProps {
   isSubmitting?: boolean;
   onClose: () => void;
   onSubmit: (payload: SaveConnectionPayload) => Promise<void>;
+  onSelectExisting?: (connectionId: string) => void;
 }
 
 function toDefaults(
@@ -62,8 +66,11 @@ export function ConnectionFormModal({
   isSubmitting = false,
   onClose,
   onSubmit,
+  onSelectExisting,
 }: ConnectionFormModalProps) {
   const [serverError, setServerError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [pendingEditPayload, setPendingEditPayload] = useState<SaveConnectionPayload | null>(null);
 
   const componentsQuery = useQuery({
     queryKey: ['components', 'connection-endpoints'],
@@ -71,13 +78,17 @@ export function ConnectionFormModal({
     enabled: isOpen,
   });
 
+  const lockedSourceId = lockedEndpoints?.sourceComponentId?.trim() || '';
+  const lockedDestId = lockedEndpoints?.destinationComponentId?.trim() || '';
+
   const {
     register,
     control,
     handleSubmit,
     reset,
     watch,
-    formState: { errors },
+    setValue,
+    formState: { errors, isDirty },
   } = useForm<ConnectionFormValues>({
     resolver: zodResolver(connectionFormSchema),
     defaultValues: toDefaults(initialData, lockedEndpoints),
@@ -85,33 +96,112 @@ export function ConnectionFormModal({
 
   const { fields, append, remove } = useFieldArray({ control, name: 'ports' });
   const watchedPorts = watch('ports') ?? [];
+  const watchedSourceId = watch('source_component_id');
+  const watchedDestId = watch('destination_component_id');
+
+  const canCheckDuplicate =
+    isOpen &&
+    mode === 'create' &&
+    Boolean(watchedSourceId) &&
+    Boolean(watchedDestId) &&
+    watchedSourceId !== watchedDestId;
+
+  const duplicateCheckQuery = useQuery({
+    queryKey: ['connections', 'duplicate-check', watchedSourceId, watchedDestId],
+    queryFn: () =>
+      listConnections({
+        status: 'active',
+        source_component_id: watchedSourceId,
+        destination_component_id: watchedDestId,
+        page: 1,
+        page_size: 5,
+      }),
+    enabled: canCheckDuplicate,
+  });
+
+  const existingDuplicate = canCheckDuplicate
+    ? (duplicateCheckQuery.data?.items ?? [])[0] ?? null
+    : null;
 
   useEffect(() => {
     if (isOpen) {
       setServerError(null);
-      reset(toDefaults(initialData, lockedEndpoints));
+      setConfirmDiscard(false);
+      setPendingEditPayload(null);
+      reset(
+        toDefaults(
+          initialData,
+          lockedSourceId || lockedDestId
+            ? { sourceComponentId: lockedSourceId, destinationComponentId: lockedDestId }
+            : null,
+        ),
+      );
     }
-  }, [isOpen, initialData, lockedEndpoints, reset]);
-
-  if (!isOpen) return null;
+  }, [isOpen, initialData, lockedSourceId, lockedDestId, reset]);
 
   const activeComponents = componentsQuery.data?.items ?? [];
 
-  const handleValid = async (values: ConnectionFormValues) => {
+  // Re-apply pre-selected source/destination once component options finish loading so HTML <select> displays them
+  useEffect(() => {
+    if (!isOpen || activeComponents.length === 0) return;
+    const targetSrc = initialData?.source_component.id ?? lockedSourceId;
+    const targetDst = initialData?.destination_component.id ?? lockedDestId;
+    if (targetSrc) {
+      setValue('source_component_id', targetSrc, { shouldDirty: false });
+    }
+    if (targetDst) {
+      setValue('destination_component_id', targetDst, { shouldDirty: false });
+    }
+  }, [isOpen, activeComponents.length, initialData, lockedSourceId, lockedDestId, setValue]);
+
+  if (!isOpen) return null;
+
+  const handleRequestClose = () => {
+    if (mode === 'edit' && isDirty && !confirmDiscard) {
+      setPendingEditPayload(null);
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    setPendingEditPayload(null);
+    onClose();
+  };
+
+  const handleConfirmEditSave = async () => {
+    if (!pendingEditPayload) return;
     setServerError(null);
     try {
-      await onSubmit({
-        name: values.name?.trim() || null,
-        source_component_id: values.source_component_id,
-        destination_component_id: values.destination_component_id,
-        purpose: values.purpose?.trim() || null,
-        description: values.description?.trim() || null,
-        ports: values.ports.map((p) => ({
-          protocol: p.protocol,
-          port: p.protocol === 'icmp' ? null : p.port ? Number(p.port) : null,
-          description: p.description?.trim() || null,
-        })),
-      });
+      await onSubmit(pendingEditPayload);
+      setPendingEditPayload(null);
+      setConfirmDiscard(false);
+      onClose();
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Failed to save connection.');
+      setPendingEditPayload(null);
+    }
+  };
+
+  const handleValid = async (values: ConnectionFormValues) => {
+    setServerError(null);
+    const payload: SaveConnectionPayload = {
+      name: values.name?.trim() || null,
+      source_component_id: values.source_component_id,
+      destination_component_id: values.destination_component_id,
+      purpose: values.purpose?.trim() || null,
+      description: values.description?.trim() || null,
+      ports: values.ports.map((p) => ({
+        protocol: p.protocol,
+        port: p.protocol === 'icmp' ? null : p.port ? Number(p.port) : null,
+        description: p.description?.trim() || null,
+      })),
+    };
+    if (mode === 'edit') {
+      setConfirmDiscard(false);
+      setPendingEditPayload(payload);
+      return;
+    }
+    try {
+      await onSubmit(payload);
       onClose();
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Failed to save connection.');
@@ -133,7 +223,7 @@ export function ConnectionFormModal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Close connection form"
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -159,11 +249,17 @@ export function ConnectionFormModal({
                 </label>
                 <select
                   id="conn-source"
-                  disabled={Boolean(lockedEndpoints)}
+                  disabled={Boolean(lockedSourceId) || componentsQuery.isPending}
                   {...register('source_component_id')}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs disabled:opacity-70"
                 >
-                  <option value="">Select source component...</option>
+                  <option value="">
+                    {componentsQuery.isPending
+                      ? 'Loading components...'
+                      : activeComponents.length === 0
+                        ? 'No active components found'
+                        : 'Select source component...'}
+                  </option>
                   {activeComponents.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.environment})
@@ -183,11 +279,17 @@ export function ConnectionFormModal({
                 </label>
                 <select
                   id="conn-dest"
-                  disabled={Boolean(lockedEndpoints)}
+                  disabled={Boolean(lockedDestId) || componentsQuery.isPending}
                   {...register('destination_component_id')}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs disabled:opacity-70"
                 >
-                  <option value="">Select destination component...</option>
+                  <option value="">
+                    {componentsQuery.isPending
+                      ? 'Loading components...'
+                      : activeComponents.length === 0
+                        ? 'No active components found'
+                        : 'Select destination component...'}
+                  </option>
                   {activeComponents.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name} ({c.environment})
@@ -201,6 +303,55 @@ export function ConnectionFormModal({
                 ) : null}
               </div>
             </div>
+
+            {componentsQuery.isError ? (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                Failed to load active components for selection. Please ensure the backend server is
+                running and refreshed.
+              </div>
+            ) : null}
+
+            {canCheckDuplicate && existingDuplicate ? (
+              <div
+                data-testid="duplicate-connection-alert"
+                className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                    <div>
+                      <p className="font-semibold">
+                        An active connection already exists between these servers
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-amber-900">
+                        <strong>
+                          {existingDuplicate.source_component_name} →{' '}
+                          {existingDuplicate.destination_component_name}
+                        </strong>{' '}
+                        ({formatConnectionPortsLabel(existingDuplicate.ports)})
+                        {existingDuplicate.name ? ` • ${existingDuplicate.name}` : ''}. Duplicate
+                        connections are not allowed—edit the existing connection to add more ports.
+                      </p>
+                    </div>
+                  </div>
+                  {onSelectExisting ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectExisting(existingDuplicate.id)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      Use / Edit Existing
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : canCheckDuplicate && !duplicateCheckQuery.isPending && !existingDuplicate ? (
+              <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-800">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>No active connection exists for this direction — ready to create.</span>
+              </div>
+            ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
@@ -325,23 +476,72 @@ export function ConnectionFormModal({
             </fieldset>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {isSubmitting
-                ? 'Saving...'
-                : submitLabel ?? (mode === 'create' ? 'Create Connection' : 'Save Changes')}
-            </button>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-3">
+            {confirmDiscard ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <span className="font-medium">Discard unsaved changes?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      onClose();
+                    }}
+                    className="rounded-md bg-destructive px-3 py-1 text-xs font-medium text-white hover:bg-destructive/90"
+                  >
+                    Discard Changes
+                  </button>
+                </div>
+              </div>
+            ) : pendingEditPayload ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                <span className="font-medium">Confirm saving changes to this connection?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingEditPayload(null)}
+                    disabled={isSubmitting}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmEditSave()}
+                    disabled={isSubmitting}
+                    className="rounded-md bg-primary px-3.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Saving...' : 'Confirm Save'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleRequestClose}
+                  className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting || Boolean(existingDuplicate)}
+                  className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSubmitting
+                    ? 'Saving...'
+                    : submitLabel ?? (mode === 'create' ? 'Create Connection' : 'Save Changes')}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Handle, NodeResizer, Position, type Node, type NodeProps } from '@xyflow/react';
 import { Boxes, Cpu, Globe, Server, SquareDashed } from 'lucide-react';
 import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
@@ -53,7 +53,19 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
   const isNightMode = isDarkThemeActive(theme);
   const beginInteraction = useTopologyStore((s) => s.beginInteraction);
   const commitInteraction = useTopologyStore((s) => s.commitInteraction);
+  const updateNode = useTopologyStore((s) => s.updateNode);
   const updateNodesGeometryTransient = useTopologyStore((s) => s.updateNodesGeometryTransient);
+
+  const [isEditingLabel, setIsEditingLabel] = useState(false);
+  const [draftLabel, setDraftLabel] = useState('');
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isEditingLabel) {
+      labelInputRef.current?.focus();
+      labelInputRef.current?.select();
+    }
+  }, [isEditingLabel]);
 
   const linked = data.linkedComponent;
   const visualMeta = VISUAL_NODE_TYPES[data.visualType] ?? VISUAL_NODE_TYPES.generic_custom_node;
@@ -91,6 +103,26 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
     data.styleData.text_color || (isNightMode ? '#f1f5f9' : visualMeta.defaultText);
   const borderStyle = data.styleData.border_style || (isArchived ? 'dashed' : 'solid');
   const showHandles = selected || activeTool === 'connect';
+
+  const startInlineEdit = (event: React.MouseEvent) => {
+    if (activeTool !== 'select') return;
+    event.stopPropagation();
+    setDraftLabel(displayName);
+    setIsEditingLabel(true);
+  };
+
+  const commitInlineEdit = () => {
+    const trimmed = draftLabel.trim();
+    setIsEditingLabel(false);
+    if (linked) {
+      const nextCustom = trimmed && trimmed !== linked.name ? trimmed : null;
+      if (nextCustom !== data.customLabel) {
+        updateNode(id, { customLabel: nextCustom });
+      }
+    } else if (trimmed && trimmed !== data.label) {
+      updateNode(id, { label: trimmed });
+    }
+  };
 
   return (
     <div
@@ -143,7 +175,36 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
         <div className="min-w-0 flex-1">
           {componentLabels.showName ? (
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-xs font-semibold leading-tight">{displayName}</span>
+              {isEditingLabel ? (
+                <input
+                  ref={labelInputRef}
+                  data-testid="inline-node-label-input"
+                  aria-label="Edit node label"
+                  value={draftLabel}
+                  onChange={(e) => setDraftLabel(e.target.value)}
+                  onBlur={commitInlineEdit}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitInlineEdit();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setIsEditingLabel(false);
+                    }
+                  }}
+                  className="nodrag nopan w-full rounded border border-blue-500 bg-card px-1 py-0.5 text-xs font-semibold leading-tight text-foreground outline-none"
+                />
+              ) : (
+                <span
+                  onDoubleClick={startInlineEdit}
+                  title="Double-click to edit label"
+                  className="cursor-text truncate text-xs font-semibold leading-tight"
+                >
+                  {displayName}
+                </span>
+              )}
               {isArchived ? (
                 <span className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[9px] font-semibold uppercase text-amber-800">
                   Archived

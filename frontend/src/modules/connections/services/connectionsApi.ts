@@ -103,3 +103,9 @@ export async function restoreConnection(connectionId: string): Promise<Connectio
   );
   return connectionDetailDtoSchema.parse(data);
 }
+
+export async function deleteArchivedConnection(connectionId: string): Promise<void> {
+  await apiRequest<void>(`/connections/${encodeURIComponent(connectionId)}`, {
+    method: 'DELETE',
+  });
+}

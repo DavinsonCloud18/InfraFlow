@@ -17,6 +17,7 @@ export const componentTypeSchema = z.enum([
 
 export const environmentTypeSchema = z.enum([
   'production',
+  'preproduction',
   'staging',
   'uat',
   'development',

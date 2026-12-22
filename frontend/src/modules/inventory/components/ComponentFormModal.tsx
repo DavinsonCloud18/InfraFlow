@@ -84,6 +84,8 @@ export function ComponentFormModal({
   onSubmitEdit,
 }: ComponentFormModalProps) {
   const [serverError, setServerError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [pendingEditPayload, setPendingEditPayload] = useState<UpdateComponentPayload | null>(null);
 
   const {
     register,
@@ -92,7 +94,7 @@ export function ComponentFormModal({
     reset,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<ComponentFormValues>({
     resolver: zodResolver(componentFormSchema),
     defaultValues: toDefaultValues(initialData),
@@ -122,11 +124,38 @@ export function ComponentFormModal({
   useEffect(() => {
     if (isOpen) {
       setServerError(null);
+      setConfirmDiscard(false);
+      setPendingEditPayload(null);
       reset(toDefaultValues(initialData));
     }
   }, [isOpen, initialData, reset]);
 
   if (!isOpen) return null;
+
+  const handleRequestClose = () => {
+    if (mode === 'edit' && isDirty && !confirmDiscard) {
+      setPendingEditPayload(null);
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    setPendingEditPayload(null);
+    onClose();
+  };
+
+  const handleConfirmEditSave = async () => {
+    if (!pendingEditPayload || !onSubmitEdit) return;
+    setServerError(null);
+    try {
+      await onSubmitEdit(pendingEditPayload);
+      setPendingEditPayload(null);
+      setConfirmDiscard(false);
+      onClose();
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Failed to save component.');
+      setPendingEditPayload(null);
+    }
+  };
 
   const handleSetPrimary = (targetIndex: number) => {
     watchedIps.forEach((_row, idx) => {
@@ -166,10 +195,11 @@ export function ComponentFormModal({
             is_primary: Boolean(ip.is_primary),
           })),
         });
+        onClose();
       } else if (mode === 'edit' && onSubmitEdit) {
-        await onSubmitEdit(common);
+        setConfirmDiscard(false);
+        setPendingEditPayload(common);
       }
-      onClose();
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Failed to save component.');
     }
@@ -189,7 +219,7 @@ export function ComponentFormModal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Close component form"
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -550,23 +580,74 @@ export function ComponentFormModal({
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {isSubmitting
-                ? 'Saving...'
-                : submitLabel ?? (mode === 'create' ? 'Create Component' : 'Save Changes')}
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
+            {confirmDiscard ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <span className="font-medium">You have unsaved changes. Discard them?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      onClose();
+                    }}
+                    className="rounded-md bg-destructive px-3 py-1 text-xs font-medium text-white hover:bg-destructive/90"
+                  >
+                    Discard Changes
+                  </button>
+                </div>
+              </div>
+            ) : pendingEditPayload ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                <span className="font-medium">
+                  Confirm saving changes to <strong>{pendingEditPayload.name}</strong>?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingEditPayload(null)}
+                    disabled={isSubmitting}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmEditSave()}
+                    disabled={isSubmitting}
+                    className="rounded-md bg-primary px-3.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Saving...' : 'Confirm Save'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleRequestClose}
+                  className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {isSubmitting
+                    ? 'Saving...'
+                    : submitLabel ?? (mode === 'create' ? 'Create Component' : 'Save Changes')}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>

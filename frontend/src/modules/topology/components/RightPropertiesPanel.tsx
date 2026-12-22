@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -7,6 +9,7 @@ import {
   Eye,
   Link2,
   Play,
+  Plus,
   Trash2,
   Unlink,
 } from 'lucide-react';
@@ -15,6 +18,7 @@ import {
   getComponentTypeDisplay,
   getEnvironmentDisplay,
 } from '@/modules/inventory/constants';
+import { addComponentIp } from '@/modules/inventory/services/componentsApi';
 import type { NetworkTestModalContext } from '@/modules/testing/components/NetworkTestModal';
 import {
   CONNECTION_OVERALL_STATUS_META,
@@ -79,6 +83,52 @@ export function RightPropertiesPanel({
   const updateAnnotation = useTopologyStore((s) => s.updateAnnotation);
   const duplicateSelection = useTopologyStore((s) => s.duplicateSelection);
   const requestDeleteSelection = useTopologyStore((s) => s.requestDeleteSelection);
+  const queryClient = useQueryClient();
+
+  const [isAddingIp, setIsAddingIp] = useState(false);
+  const [newIpAddress, setNewIpAddress] = useState('');
+  const [newIpPrimary, setNewIpPrimary] = useState(true);
+  const [ipError, setIpError] = useState<string | null>(null);
+
+  const addIpMutation = useMutation({
+    mutationFn: async (params: { componentId: string; address: string; isPrimary: boolean }) =>
+      addComponentIp(params.componentId, {
+        address: params.address,
+        is_primary: params.isPrimary,
+      }),
+    onSuccess: (createdIp, variables) => {
+      // Sync linkedComponent IP list across all nodes in the current diagram immediately
+      useTopologyStore.setState((state) => ({
+        nodes: state.nodes.map((node) => {
+          if (node.componentId !== variables.componentId || !node.linkedComponent) return node;
+          const prevIps = node.linkedComponent.ip_addresses.map((ip) =>
+            createdIp.is_primary ? { ...ip, is_primary: false } : ip,
+          );
+          const nextIps = [...prevIps, createdIp];
+          const primaryIp =
+            nextIps.find((ip) => ip.is_primary)?.address ??
+            node.linkedComponent.primary_ip ??
+            createdIp.address;
+          return {
+            ...node,
+            linkedComponent: {
+              ...node.linkedComponent,
+              primary_ip: primaryIp,
+              ip_addresses: nextIps,
+            },
+          };
+        }),
+      }));
+      setNewIpAddress('');
+      setIpError(null);
+      setIsAddingIp(false);
+      void queryClient.invalidateQueries({ queryKey: ['components'] });
+      void queryClient.invalidateQueries({ queryKey: ['diagrams'] });
+    },
+    onError: (err) => {
+      setIpError(err instanceof Error ? err.message : 'Failed to add IP address.');
+    },
+  });
 
   const totalGraphSelected = selectedNodeIds.length + selectedEdgeIds.length;
   const selectedZone = selectedZoneId
@@ -409,7 +459,23 @@ export function RightPropertiesPanel({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] text-muted-foreground">IP Addresses</dt>
+                  <div className="flex items-center justify-between">
+                    <dt className="text-[11px] text-muted-foreground">IP Addresses</dt>
+                    {singleNode.linkedComponent.status === 'active' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsAddingIp((prev) => !prev);
+                          setNewIpPrimary(singleNode.linkedComponent!.ip_addresses.length === 0);
+                          setIpError(null);
+                        }}
+                        className="inline-flex items-center gap-0.5 text-[10px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        Add IP
+                      </button>
+                    ) : null}
+                  </div>
                   {singleNode.linkedComponent.ip_addresses.length === 0 ? (
                     <dd className="text-muted-foreground">—</dd>
                   ) : (
@@ -418,7 +484,7 @@ export function RightPropertiesPanel({
                         <div key={ip.id} className="flex items-center gap-1.5 font-mono text-[11px]">
                           <span>{ip.address}</span>
                           {ip.is_primary ? (
-                            <span className="rounded bg-emerald-100 px-1 text-[9px] font-sans font-semibold text-emerald-800">
+                            <span className="rounded bg-emerald-100 px-1 text-[9px] font-sans font-semibold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                               Primary
                             </span>
                           ) : null}
@@ -426,6 +492,64 @@ export function RightPropertiesPanel({
                       ))}
                     </dd>
                   )}
+
+                  {isAddingIp ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = newIpAddress.trim();
+                        if (!trimmed) {
+                          setIpError('Enter a valid IPv4 or IPv6 address.');
+                          return;
+                        }
+                        addIpMutation.mutate({
+                          componentId: singleNode.linkedComponent!.id,
+                          address: trimmed,
+                          isPrimary: newIpPrimary,
+                        });
+                      }}
+                      className="mt-2 space-y-1.5 rounded-md border border-border bg-card p-2"
+                    >
+                      <input
+                        type="text"
+                        aria-label="New IP address"
+                        placeholder="e.g. 10.10.20.15"
+                        value={newIpAddress}
+                        onChange={(e) => setNewIpAddress(e.target.value)}
+                        className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-[11px] text-foreground"
+                      />
+                      <label className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={newIpPrimary}
+                          onChange={(e) => setNewIpPrimary(e.target.checked)}
+                        />
+                        Set as primary IP
+                      </label>
+                      {ipError ? (
+                        <p className="text-[10px] text-red-600 dark:text-red-400">{ipError}</p>
+                      ) : null}
+                      <div className="flex justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingIp(false);
+                            setIpError(null);
+                          }}
+                          className="rounded border border-border px-2 py-0.5 text-[10px] hover:bg-muted"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={addIpMutation.isPending}
+                          className="rounded bg-primary px-2 py-0.5 text-[10px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        >
+                          {addIpMutation.isPending ? 'Saving...' : 'Save IP'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : null}
                 </div>
                   <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -490,7 +614,8 @@ export function RightPropertiesPanel({
             /* Unlinked Node: Action to associate with an inventory component */
             <div className="rounded-lg border border-dashed border-border bg-background p-3">
               <p className="text-[11px] text-muted-foreground">
-                Generic visual node (not linked to an inventory component).
+                Visual node (not linked to an Inventory component). Link or create a component to
+                attach IP addresses, hostname, and zone.
               </p>
               <button
                 type="button"
@@ -1038,27 +1163,38 @@ export function RightPropertiesPanel({
                     </span>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Generic visual edge (not linked to a documented Connection).
+                    Visual edge (not linked to a documented Connection).
                   </p>
                   {bothLinked ? (
-                    <div className="flex flex-col gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => onRequestLinkEdge(singleEdge.id, 'create-from-edge')}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                      >
-                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Document Infrastructure Connection
-                      </button>
+                    <div className="pt-1">
                       <button
                         type="button"
                         onClick={() => onRequestLinkEdge(singleEdge.id, 'link-existing-edge')}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
                       >
-                        Link Existing Connection
+                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Link / Create Connection
                       </button>
                     </div>
-                  ) : null}
+                  ) : (
+                    <p className="rounded border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+                      Both endpoints must be linked to Inventory components before documenting a
+                      Connection (unlinked:{' '}
+                      <strong>
+                        {[
+                          !srcNode?.componentId
+                            ? srcNode?.label ?? singleEdge.sourceNodeId
+                            : null,
+                          !dstNode?.componentId
+                            ? dstNode?.label ?? singleEdge.targetNodeId
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')}
+                      </strong>
+                      ).
+                    </p>
+                  )}
                 </div>
               );
             })()

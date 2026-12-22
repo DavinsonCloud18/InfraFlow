@@ -273,6 +273,7 @@ export interface TopologyStoreState {
 
   // Edge mutations
   addEdge: (sourceNodeId: string, targetNodeId: string, label?: string | null) => TopologyEdge | null;
+  reconnectEdge: (edgeId: string, sourceNodeId: string, targetNodeId: string) => void;
   updateEdge: (
     edgeId: string,
     patch: Partial<{
@@ -882,6 +883,27 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       saveStatus: 'idle',
     });
     return newEdge;
+  },
+
+  reconnectEdge: (edgeId, sourceNodeId, targetNodeId) => {
+    const state = get();
+    if (sourceNodeId === targetNodeId) return;
+    if (!state.nodes.some((n) => n.id === sourceNodeId)) return;
+    if (!state.nodes.some((n) => n.id === targetNodeId)) return;
+    const targetEdge = state.edges.find((e) => e.id === edgeId);
+    if (!targetEdge) return;
+    if (targetEdge.sourceNodeId === sourceNodeId && targetEdge.targetNodeId === targetNodeId) return;
+
+    const prevSnapshot = getCurrentSnapshot(state);
+    set({
+      edges: state.edges.map((edge) =>
+        edge.id === edgeId ? { ...edge, sourceNodeId, targetNodeId } : edge,
+      ),
+      past: pushHistory(state.past, prevSnapshot),
+      future: [],
+      isDirty: true,
+      saveStatus: 'idle',
+    });
   },
 
   updateEdge: (edgeId, patch, options) => {

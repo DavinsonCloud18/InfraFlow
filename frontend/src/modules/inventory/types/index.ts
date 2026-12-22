@@ -14,6 +14,7 @@ export type ComponentType =
 
 export type EnvironmentType =
   | 'production'
+  | 'preproduction'
   | 'staging'
   | 'uat'
   | 'development'

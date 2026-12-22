@@ -24,6 +24,7 @@ import { isValidIpAddress } from '@/modules/inventory/schemas/component';
 import {
   addComponentIp,
   archiveComponent,
+  deleteArchivedComponent,
   deleteComponentIp,
   getComponent,
   restoreComponent,
@@ -61,6 +62,8 @@ export function ComponentDetailDrawer({
   const [newIpPrimary, setNewIpPrimary] = useState(false);
   const [ipError, setIpError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [isTestModalOpen, setIsTestModalOpen] = useState(false);
   const [selectedTestRecord, setSelectedTestRecord] = useState<NetworkTestDto | null>(null);
 
@@ -92,7 +95,25 @@ export function ComponentDetailDrawer({
   const restoreMutation = useMutation({
     mutationFn: () => restoreComponent(componentId!),
     onSuccess: () => {
+      setConfirmPermanentDelete(false);
+      setDeleteError(null);
       invalidateInventoryAndDiagrams();
+    },
+  });
+
+  const permanentDeleteMutation = useMutation({
+    mutationFn: () => deleteArchivedComponent(componentId!),
+    onSuccess: () => {
+      setConfirmPermanentDelete(false);
+      setDeleteError(null);
+      invalidateInventoryAndDiagrams();
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      onClose();
+    },
+    onError: (err) => {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Failed to permanently delete component.',
+      );
     },
   });
 
@@ -148,7 +169,7 @@ export function ComponentDetailDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Component details"
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/35"
+      className="fixed inset-0 z-40 flex justify-end bg-slate-900/35"
     >
       <div className="flex h-full w-full max-w-xl flex-col border-l border-border bg-card shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -238,17 +259,66 @@ export function ComponentDetailDrawer({
                     </button>
                   )
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => restoreMutation.mutate()}
-                    disabled={restoreMutation.isPending}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    Restore to Active
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => restoreMutation.mutate()}
+                      disabled={restoreMutation.isPending}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      Restore to Active
+                    </button>
+
+                    {confirmPermanentDelete ? (
+                      <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs">
+                        <span className="font-medium text-red-800">
+                          Delete permanently? Cannot be undone.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => permanentDeleteMutation.mutate()}
+                          disabled={permanentDeleteMutation.isPending}
+                          className="rounded bg-destructive px-2 py-0.5 font-medium text-white hover:bg-destructive/90 disabled:opacity-50"
+                        >
+                          {permanentDeleteMutation.isPending ? 'Deleting...' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmPermanentDelete(false);
+                            setDeleteError(null);
+                          }}
+                          className="rounded border border-border bg-card px-2 py-0.5 text-foreground"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setConfirmPermanentDelete(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Delete Permanently
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
+
+              {deleteError ? (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                >
+                  {deleteError}
+                </div>
+              ) : null}
 
               {/* Basic & Environment Info */}
               <section className="rounded-lg border border-border bg-background p-4">

@@ -45,13 +45,15 @@ export function ZoneFormModal({
   onSubmit,
 }: ZoneFormModalProps) {
   const [serverError, setServerError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [pendingEditPayload, setPendingEditPayload] = useState<SaveZonePayload | null>(null);
   const {
     register,
     handleSubmit,
     reset,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isDirty },
   } = useForm<ZoneFormValues>({
     resolver: zodResolver(zoneFormSchema),
     defaultValues: toDefaults(initialData),
@@ -62,22 +64,55 @@ export function ZoneFormModal({
   useEffect(() => {
     if (isOpen) {
       setServerError(null);
+      setConfirmDiscard(false);
+      setPendingEditPayload(null);
       reset(toDefaults(initialData));
     }
   }, [isOpen, initialData, reset]);
 
   if (!isOpen) return null;
 
-  const handleValid = async (values: ZoneFormValues) => {
+  const handleRequestClose = () => {
+    if (mode === 'edit' && isDirty && !confirmDiscard) {
+      setPendingEditPayload(null);
+      setConfirmDiscard(true);
+      return;
+    }
+    setConfirmDiscard(false);
+    setPendingEditPayload(null);
+    onClose();
+  };
+
+  const handleConfirmEditSave = async () => {
+    if (!pendingEditPayload) return;
     setServerError(null);
     try {
-      await onSubmit({
-        name: values.name.trim(),
-        zone_type: values.zone_type,
-        environment: values.environment ?? 'unspecified',
-        description: values.description?.trim() || null,
-        color: values.color?.trim() || getZoneDefaultColor(values.zone_type),
-      });
+      await onSubmit(pendingEditPayload);
+      setPendingEditPayload(null);
+      setConfirmDiscard(false);
+      onClose();
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Failed to save zone.');
+      setPendingEditPayload(null);
+    }
+  };
+
+  const handleValid = async (values: ZoneFormValues) => {
+    setServerError(null);
+    const payload: SaveZonePayload = {
+      name: values.name.trim(),
+      zone_type: values.zone_type,
+      environment: values.environment ?? 'unspecified',
+      description: values.description?.trim() || null,
+      color: values.color?.trim() || getZoneDefaultColor(values.zone_type),
+    };
+    if (mode === 'edit') {
+      setConfirmDiscard(false);
+      setPendingEditPayload(payload);
+      return;
+    }
+    try {
+      await onSubmit(payload);
       onClose();
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Failed to save zone.');
@@ -98,7 +133,7 @@ export function ZoneFormModal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             aria-label="Close zone form"
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
@@ -205,21 +240,72 @@ export function ZoneFormModal({
             />
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {isSubmitting ? 'Saving...' : mode === 'create' ? 'Create Zone' : 'Save Changes'}
-            </button>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-3">
+            {confirmDiscard ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <span className="font-medium">Discard unsaved changes?</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDiscard(false)}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      onClose();
+                    }}
+                    className="rounded-md bg-destructive px-3 py-1 text-xs font-medium text-white hover:bg-destructive/90"
+                  >
+                    Discard Changes
+                  </button>
+                </div>
+              </div>
+            ) : pendingEditPayload ? (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                <span className="font-medium">
+                  Confirm saving changes to <strong>{pendingEditPayload.name}</strong>?
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPendingEditPayload(null)}
+                    disabled={isSubmitting}
+                    className="rounded-md border border-border bg-card px-3 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmEditSave()}
+                    disabled={isSubmitting}
+                    className="rounded-md bg-primary px-3.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {isSubmitting ? 'Saving...' : 'Confirm Save'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleRequestClose}
+                  className="rounded-md border border-border bg-card px-3.5 py-1.5 text-xs font-medium hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {isSubmitting ? 'Saving...' : mode === 'create' ? 'Create Zone' : 'Save Changes'}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>

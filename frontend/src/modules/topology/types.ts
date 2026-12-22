@@ -119,6 +119,9 @@ export interface EdgeStyleData {
   stroke_color?: string | null;
   stroke_width?: number | null;
   stroke_style?: StrokeStyle | null;
+  curve_offset?: number | null;
+  label_offset_x?: number | null;
+  label_offset_y?: number | null;
 }
 
 export interface AnnotationStyleData {

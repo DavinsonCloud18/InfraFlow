@@ -316,4 +316,58 @@ describe('Phase 2 Infrastructure Inventory & Topology Integration', () => {
     expect(useTopologyStore.getState().nodes).toHaveLength(1);
     expect(useTopologyStore.getState().nodes[0].componentId).toBeNull();
   });
+
+  it('supports PreProduction environment and Smart Add batch creation in InventoryPage', async () => {
+    const smartAddSpy = vi.fn();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (url.includes('/zones')) {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, page: 1, page_size: 100, total_pages: 1 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/components/smart-add') && method === 'POST') {
+        smartAddSpy(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(JSON.stringify({ created_count: 3, items: [] }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/components') && method === 'GET') {
+        return new Response(
+          JSON.stringify({ items: [], total: 0, page: 1, page_size: 20, total_pages: 1 }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(<InventoryPage onOpenDiagram={vi.fn()} />);
+
+    // Verify PreProduction is available in environment filter
+    expect(screen.getByRole('option', { name: 'PreProduction' })).toBeInTheDocument();
+
+    // Open Smart Add modal, generate preview from default IP list, and submit
+    await user.click(screen.getByRole('button', { name: /Smart Add/i }));
+    expect(
+      await screen.findByRole('dialog', { name: 'Smart Add similar components' }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Generate Preview/i }));
+    expect(screen.getByDisplayValue('APP-PREPROD-01')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('10.20.1.13')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Create 3 Components/i }));
+    await waitFor(() => expect(smartAddSpy).toHaveBeenCalledTimes(1));
+    expect(smartAddSpy.mock.calls[0][0].environment).toBe('preproduction');
+    expect(smartAddSpy.mock.calls[0][0].items).toHaveLength(3);
+  });
 });

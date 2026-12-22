@@ -81,3 +81,9 @@ export async function restoreZone(zoneId: string): Promise<ZoneDetailDto> {
   });
   return zoneDetailDtoSchema.parse(data);
 }
+
+export async function deleteArchivedZone(zoneId: string): Promise<void> {
+  await apiRequest<void>(`/zones/${encodeURIComponent(zoneId)}`, {
+    method: 'DELETE',
+  });
+}

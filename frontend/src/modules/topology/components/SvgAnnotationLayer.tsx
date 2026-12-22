@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useViewport } from '@xyflow/react';
 import type { TopologyAnnotation } from '@/modules/topology/types';
 import {
@@ -46,6 +46,37 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
 
   const [draft, setDraft] = useState<DrawingDraft | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
+  const [editingContent, setEditingContent] = useState('');
+  const inlineEditorRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (editingAnnotationId) {
+      inlineEditorRef.current?.focus();
+      inlineEditorRef.current?.select();
+    }
+  }, [editingAnnotationId]);
+
+  const startAnnotationInlineEdit = (
+    event: React.MouseEvent<SVGElement>,
+    annotation: TopologyAnnotation,
+  ) => {
+    if (activeTool !== 'select' || annotation.annotationType === 'freehand') return;
+    event.stopPropagation();
+    setDragState(null);
+    selectAnnotation(annotation.id);
+    setEditingAnnotationId(annotation.id);
+    setEditingContent(annotation.content ?? '');
+  };
+
+  const commitAnnotationInlineEdit = () => {
+    if (!editingAnnotationId) return;
+    const target = annotations.find((a) => a.id === editingAnnotationId);
+    setEditingAnnotationId(null);
+    if (target && editingContent !== target.content) {
+      updateAnnotation(target.id, { content: editingContent });
+    }
+  };
 
   const isDrawingMode =
     activeTool === 'text' ||
@@ -239,8 +270,12 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
   };
 
   const sortedAnnotations = [...annotations].sort((a, b) => a.zIndex - b.zIndex);
+  const editingAnnotation = editingAnnotationId
+    ? annotations.find((a) => a.id === editingAnnotationId) ?? null
+    : null;
 
   return (
+    <>
     <svg
       ref={svgRef}
       data-testid="svg-annotation-layer"
@@ -284,6 +319,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
                 data-testid={`annotation-${ann.id}`}
                 className={pointerClass}
                 onPointerDown={(e) => startAnnotationDrag(e, ann, 'move')}
+                onDoubleClick={(e) => startAnnotationInlineEdit(e, ann)}
               >
                 <rect
                   x={ann.positionX}
@@ -332,6 +368,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
                 data-testid={`annotation-${ann.id}`}
                 className={pointerClass}
                 onPointerDown={(e) => startAnnotationDrag(e, ann, 'move')}
+                onDoubleClick={(e) => startAnnotationInlineEdit(e, ann)}
               >
                 <ellipse
                   cx={ann.positionX + ann.width / 2}
@@ -382,6 +419,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
                 data-testid={`annotation-${ann.id}`}
                 className={pointerClass}
                 onPointerDown={(e) => startAnnotationDrag(e, ann, 'move')}
+                onDoubleClick={(e) => startAnnotationInlineEdit(e, ann)}
               >
                 <rect
                   x={ann.positionX}
@@ -511,5 +549,65 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
         ) : null}
       </g>
     </svg>
+
+    {editingAnnotation ? (
+      <div
+        className="pointer-events-auto absolute z-30"
+        style={{
+          left: viewport.x + editingAnnotation.positionX * viewport.zoom,
+          top: viewport.y + editingAnnotation.positionY * viewport.zoom,
+          width: Math.max(120, editingAnnotation.width * viewport.zoom),
+          minHeight: Math.max(32, editingAnnotation.height * viewport.zoom),
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {editingAnnotation.annotationType === 'text' ? (
+          <textarea
+            ref={(el) => {
+              inlineEditorRef.current = el;
+            }}
+            data-testid="inline-annotation-input"
+            aria-label="Edit annotation text"
+            value={editingContent}
+            onChange={(e) => setEditingContent(e.target.value)}
+            onBlur={commitAnnotationInlineEdit}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setEditingAnnotationId(null);
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                commitAnnotationInlineEdit();
+              }
+            }}
+            className="h-full min-h-[36px] w-full resize-none rounded border-2 border-blue-500 bg-card/95 px-2 py-1 text-sm font-medium text-foreground shadow-md outline-none"
+          />
+        ) : (
+          <input
+            ref={(el) => {
+              inlineEditorRef.current = el;
+            }}
+            data-testid="inline-annotation-input"
+            aria-label="Edit annotation label"
+            value={editingContent}
+            onChange={(e) => setEditingContent(e.target.value)}
+            onBlur={commitAnnotationInlineEdit}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setEditingAnnotationId(null);
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                commitAnnotationInlineEdit();
+              }
+            }}
+            className="w-full rounded border-2 border-blue-500 bg-card/95 px-2 py-1 text-xs font-medium text-foreground shadow-md outline-none"
+          />
+        )}
+      </div>
+    ) : null}
+    </>
   );
 }

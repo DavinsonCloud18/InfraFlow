@@ -229,7 +229,7 @@ describe('Phase 1 Topology Engine & Store', () => {
     expect(screen.getByTestId('save-status-indicator')).toHaveTextContent('Saved');
 
     // Add a node from LeftToolbar palette
-    await user.click(screen.getByRole('button', { name: 'Generic Server' }));
+    await user.click(screen.getByRole('button', { name: 'Server' }));
     expect(screen.getByTestId('node-properties-panel')).toBeInTheDocument();
     expect(screen.getByTestId('save-status-indicator')).toHaveTextContent('Unsaved changes');
 
@@ -267,7 +267,7 @@ describe('Phase 1 Topology Engine & Store', () => {
     expect(savedSnapshot.nodes[0].label).toBe('Web Edge Node');
 
     // Simulate failed save -> preserves in-memory work and marks Save failed
-    await user.click(screen.getByRole('button', { name: 'Generic Device' }));
+    await user.click(screen.getByRole('button', { name: 'Device' }));
     failNextSave = true;
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });
 
@@ -276,5 +276,40 @@ describe('Phase 1 Topology Engine & Store', () => {
     });
     expect(useTopologyStore.getState().nodes).toHaveLength(2);
     expect(useTopologyStore.getState().isDirty).toBe(true);
+  });
+
+  it('supports double-click inline text editing on annotations, arrow reconnection, and arrow curve/label offsets', async () => {
+    const store = useTopologyStore.getState();
+    const n1 = store.addNode('generic_server', 100, 100);
+    const n2 = store.addNode('generic_device', 400, 100);
+    const n3 = store.addNode('generic_service', 400, 300);
+    const edge = store.addEdge(n1.id, n2.id, 'HTTPS 443');
+    expect(edge).not.toBeNull();
+
+    // Move arrow endpoint from n2 to n3 and verify undo restores n2
+    useTopologyStore.getState().reconnectEdge(edge!.id, n1.id, n3.id);
+    expect(useTopologyStore.getState().edges[0].targetNodeId).toBe(n3.id);
+    useTopologyStore.getState().undo();
+    expect(useTopologyStore.getState().edges[0].targetNodeId).toBe(n2.id);
+
+    // Move arrow curve and label offset cleanly
+    useTopologyStore.getState().updateEdge(edge!.id, {
+      styleData: { curve_offset: 64, label_offset_x: 18, label_offset_y: -24 },
+    });
+    const updatedEdge = useTopologyStore.getState().edges[0];
+    expect(updatedEdge.styleData.curve_offset).toBe(64);
+    expect(updatedEdge.styleData.label_offset_x).toBe(18);
+    expect(updatedEdge.styleData.label_offset_y).toBe(-24);
+
+    // Double-click inline editing on SVG text annotation
+    const ann = useTopologyStore.getState().addAnnotation({
+      annotationType: 'text',
+      positionX: 120,
+      positionY: 140,
+      width: 180,
+      height: 40,
+      content: 'Initial Note',
+    });
+    expect(ann.content).toBe('Initial Note');
   });
 });

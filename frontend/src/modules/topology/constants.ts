@@ -19,7 +19,7 @@ export interface VisualNodeTypeMeta {
 export const VISUAL_NODE_TYPES: Record<VisualNodeType, VisualNodeTypeMeta> = {
   generic_server: {
     type: 'generic_server',
-    label: 'Generic Server',
+    label: 'Server',
     shortLabel: 'Server',
     defaultBackground: '#ffffff',
     defaultBorder: '#2563eb',
@@ -30,7 +30,7 @@ export const VISUAL_NODE_TYPES: Record<VisualNodeType, VisualNodeTypeMeta> = {
   },
   generic_device: {
     type: 'generic_device',
-    label: 'Generic Device',
+    label: 'Device',
     shortLabel: 'Device',
     defaultBackground: '#ffffff',
     defaultBorder: '#0d9488',
@@ -41,7 +41,7 @@ export const VISUAL_NODE_TYPES: Record<VisualNodeType, VisualNodeTypeMeta> = {
   },
   generic_service: {
     type: 'generic_service',
-    label: 'Generic Service',
+    label: 'Service',
     shortLabel: 'Service',
     defaultBackground: '#ffffff',
     defaultBorder: '#7c3aed',
@@ -52,7 +52,7 @@ export const VISUAL_NODE_TYPES: Record<VisualNodeType, VisualNodeTypeMeta> = {
   },
   generic_external_entity: {
     type: 'generic_external_entity',
-    label: 'Generic External Entity',
+    label: 'External Entity',
     shortLabel: 'External',
     defaultBackground: '#f8fafc',
     defaultBorder: '#d97706',
@@ -63,7 +63,7 @@ export const VISUAL_NODE_TYPES: Record<VisualNodeType, VisualNodeTypeMeta> = {
   },
   generic_custom_node: {
     type: 'generic_custom_node',
-    label: 'Generic Custom Node',
+    label: 'Custom Node',
     shortLabel: 'Custom',
     defaultBackground: '#ffffff',
     defaultBorder: '#475569',

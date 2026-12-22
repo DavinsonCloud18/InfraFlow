@@ -236,3 +236,37 @@ class ZoneService:
 
         refreshed = self._repo.get_by_id_with_details(zone_id)
         return _to_detail(refreshed or zone)
+
+    def delete_archived_zone(self, zone_id: str) -> None:
+        """Permanently delete an archived zone after unassigning components and diagram containers."""
+        from sqlalchemy import delete, update
+
+        from app.models.component import InfrastructureComponent
+        from app.models.diagram import DiagramZone
+
+        zone = self._repo.get_by_id_with_details(zone_id)
+        if zone is None:
+            raise InfraFlowError(
+                "Zone not found.",
+                code="ZONE_NOT_FOUND",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+        if zone.status != "archived":
+            raise InfraFlowError(
+                "Only archived zones can be permanently deleted. Archive the zone first.",
+                code="MUST_BE_ARCHIVED_BEFORE_DELETE",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            self._session.execute(
+                update(InfrastructureComponent)
+                .where(InfrastructureComponent.zone_id == zone_id)
+                .values(zone_id=None)
+            )
+            self._session.execute(delete(DiagramZone).where(DiagramZone.zone_id == zone_id))
+            self._session.delete(zone)
+            self._session.commit()
+        except Exception:
+            self._session.rollback()
+            raise

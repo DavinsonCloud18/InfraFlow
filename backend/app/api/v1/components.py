@@ -16,6 +16,8 @@ from app.schemas.component import (
     IPAddressResponse,
     IPAddressUpdateInput,
     PaginatedComponentsResponse,
+    SmartAddComponentsRequest,
+    SmartAddComponentsResponse,
     SortOrder,
 )
 from app.schemas.network_test import ComponentTestingHistoryResponse
@@ -67,6 +69,19 @@ def create_component(
     return ComponentService(db).create_component(payload)
 
 
+@router.post(
+    "/smart-add",
+    response_model=SmartAddComponentsResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Atomically register multiple similar components with distinct names and IPs",
+)
+def smart_add_components(
+    payload: SmartAddComponentsRequest,
+    db: Session = Depends(get_db),
+) -> SmartAddComponentsResponse:
+    return ComponentService(db).smart_add_components(payload)
+
+
 @router.get(
     "/{component_id}",
     response_model=ComponentDetailResponse,
@@ -114,6 +129,19 @@ def restore_component(
     db: Session = Depends(get_db),
 ) -> ComponentDetailResponse:
     return ComponentService(db).restore_component(component_id)
+
+
+@router.delete(
+    "/{component_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Permanently delete an archived infrastructure component",
+)
+def delete_archived_component(
+    component_id: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    ComponentService(db).delete_archived_component(component_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

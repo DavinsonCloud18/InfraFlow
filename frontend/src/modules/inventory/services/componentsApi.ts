@@ -111,6 +111,12 @@ export async function restoreComponent(componentId: string): Promise<ComponentDe
   return componentDetailDtoSchema.parse(data);
 }
 
+export async function deleteArchivedComponent(componentId: string): Promise<void> {
+  await apiRequest<void>(`/components/${encodeURIComponent(componentId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function addComponentIp(
   componentId: string,
   payload: { address: string; label?: string | null; is_primary?: boolean },
@@ -145,4 +151,37 @@ export async function deleteComponentIp(componentId: string, ipId: string): Prom
     `/components/${encodeURIComponent(componentId)}/ip-addresses/${encodeURIComponent(ipId)}`,
     { method: 'DELETE' },
   );
+}
+
+export interface SmartAddItemPayload {
+  name: string;
+  hostname?: string | null;
+  ip_address?: string | null;
+  ip_label?: string | null;
+}
+
+export interface SmartAddComponentsPayload {
+  component_type: ComponentType;
+  custom_type_label?: string | null;
+  environment: EnvironmentType;
+  custom_environment_label?: string | null;
+  zone_id?: string | null;
+  purpose?: string | null;
+  description?: string | null;
+  operating_system?: string | null;
+  cpu_cores?: number | null;
+  memory_gb?: number | null;
+  storage_gb?: number | null;
+  additional_specs?: string | null;
+  owner?: string | null;
+  items: SmartAddItemPayload[];
+}
+
+export async function smartAddComponents(
+  payload: SmartAddComponentsPayload,
+): Promise<{ created_count: number; items: unknown[] }> {
+  return apiRequest<{ created_count: number; items: unknown[] }>('/components/smart-add', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

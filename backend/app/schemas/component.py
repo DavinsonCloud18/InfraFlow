@@ -25,6 +25,7 @@ ComponentType = Literal[
 
 EnvironmentType = Literal[
     "production",
+    "preproduction",
     "staging",
     "uat",
     "development",
@@ -359,3 +360,86 @@ class PaginatedComponentsResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class SmartAddItemInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    hostname: str | None = Field(default=None, max_length=255)
+    ip_address: str | None = Field(default=None, max_length=45)
+    ip_label: str | None = Field(default=None, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Component name cannot be empty.")
+        return cleaned
+
+    @field_validator("hostname")
+    @classmethod
+    def validate_hostname(cls, value: str | None) -> str | None:
+        cleaned = _strip_optional(value)
+        if cleaned is None:
+            return None
+        if not HOSTNAME_PATTERN.match(cleaned):
+            raise ValueError(
+                "Hostname must contain only letters, digits, dots, hyphens, or underscores."
+            )
+        return cleaned
+
+    @field_validator("ip_address")
+    @classmethod
+    def validate_ip(cls, value: str | None) -> str | None:
+        cleaned = _strip_optional(value)
+        if cleaned is None:
+            return None
+        normalized, _ = parse_and_normalize_ip(cleaned)
+        return normalized
+
+    @field_validator("ip_label")
+    @classmethod
+    def clean_ip_label(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+
+class SmartAddComponentsRequest(BaseModel):
+    """Create multiple similar servers/components in one atomic transaction."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    component_type: ComponentType = "application_server"
+    custom_type_label: str | None = Field(default=None, max_length=100)
+    environment: EnvironmentType = "unspecified"
+    custom_environment_label: str | None = Field(default=None, max_length=100)
+    zone_id: str | None = Field(default=None, max_length=64)
+    purpose: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
+    operating_system: str | None = Field(default=None, max_length=200)
+    cpu_cores: int | None = Field(default=None, ge=1, le=4096)
+    memory_gb: float | None = Field(default=None, gt=0, le=1048576)
+    storage_gb: float | None = Field(default=None, gt=0, le=10485760)
+    additional_specs: str | None = Field(default=None, max_length=2000)
+    owner: str | None = Field(default=None, max_length=200)
+    items: list[SmartAddItemInput] = Field(min_length=1, max_length=100)
+
+    @field_validator(
+        "custom_type_label",
+        "custom_environment_label",
+        "zone_id",
+        "purpose",
+        "description",
+        "operating_system",
+        "additional_specs",
+        "owner",
+    )
+    @classmethod
+    def strip_text(cls, value: str | None) -> str | None:
+        return _strip_optional(value)
+
+
+class SmartAddComponentsResponse(BaseModel):
+    created_count: int
+    items: list[ComponentSummaryResponse]

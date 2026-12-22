@@ -170,7 +170,7 @@ def test_connection_directional_multi_port_validation_and_archival(client: TestC
     assert conn["destination_component"]["id"] == db_comp["id"]
     assert conn["requires_attention"] is False
 
-    # 2. Reverse direction (DB -> APP) and multiple connections between same pair are allowed
+    # 2. Reverse direction (DB -> APP) is allowed, while duplicate same-direction active connection is rejected (409)
     reverse_res = client.post(
         "/api/v1/connections",
         json={
@@ -191,7 +191,8 @@ def test_connection_directional_multi_port_validation_and_archival(client: TestC
             "ports": [{"protocol": "tcp", "port": 9100, "description": "Node exporter"}],
         },
     )
-    assert second_same_dir.status_code == 201
+    assert second_same_dir.status_code == 409
+    assert second_same_dir.json()["error"]["code"] == "DUPLICATE_CONNECTION"
 
     # 3. Search by IP & filter by protocol + port
     by_port = client.get(
@@ -457,3 +458,70 @@ def test_phase2_to_phase3_migration_preserves_existing_data(tmp_path: Path) -> N
         assert diag_res.json()["zones"] == []
         assert diag_res.json()["nodes"][0]["diagram_zone_id"] is None
         assert diag_res.json()["nodes"][0]["component"]["name"] == "Legacy P2 Server"
+
+
+def test_duplicate_active_directional_connection_rejected_while_reverse_allowed(
+    client: TestClient,
+) -> None:
+    c1 = client.post(
+        "/api/v1/components",
+        json={"name": "APP-DUP-01", "component_type": "application_server", "environment": "production"},
+    ).json()["id"]
+    c2 = client.post(
+        "/api/v1/components",
+        json={"name": "DB-DUP-01", "component_type": "database_server", "environment": "production"},
+    ).json()["id"]
+
+    # First A -> B succeeds
+    first = client.post(
+        "/api/v1/connections",
+        json={
+            "name": "Primary DB Link",
+            "source_component_id": c1,
+            "destination_component_id": c2,
+            "ports": [{"protocol": "tcp", "port": 5432}],
+        },
+    )
+    assert first.status_code == 201
+    first_id = first.json()["id"]
+
+    # Duplicate active A -> B is rejected with 409 DUPLICATE_CONNECTION
+    dup = client.post(
+        "/api/v1/connections",
+        json={
+            "name": "Duplicate DB Link",
+            "source_component_id": c1,
+            "destination_component_id": c2,
+            "ports": [{"protocol": "tcp", "port": 6432}],
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.json()["error"]["code"] == "DUPLICATE_CONNECTION"
+
+    # Reverse direction B -> A is allowed
+    rev = client.post(
+        "/api/v1/connections",
+        json={
+            "name": "DB Callback",
+            "source_component_id": c2,
+            "destination_component_id": c1,
+            "ports": [{"protocol": "tcp", "port": 8080}],
+        },
+    )
+    assert rev.status_code == 201
+
+    # Archiving A -> B allows creating a new A -> B, and restoring the old archived one is rejected (409)
+    assert client.post(f"/api/v1/connections/{first_id}/archive").status_code == 200
+    replacement = client.post(
+        "/api/v1/connections",
+        json={
+            "name": "Replacement DB Link",
+            "source_component_id": c1,
+            "destination_component_id": c2,
+            "ports": [{"protocol": "tcp", "port": 5432}],
+        },
+    )
+    assert replacement.status_code == 201
+    restore_conflict = client.post(f"/api/v1/connections/{first_id}/restore")
+    assert restore_conflict.status_code == 409
+    assert restore_conflict.json()["error"]["code"] == "DUPLICATE_CONNECTION"

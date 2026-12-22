@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { AlertTriangle, Plus } from 'lucide-react';
-import type { SaveConnectionPayload } from '@/modules/connections/services/connectionsApi';
+import {
+  createConnection,
+  type SaveConnectionPayload,
+} from '@/modules/connections/services/connectionsApi';
 import { ExportModal } from '@/modules/export/ExportModal';
 import type { CreateComponentPayload } from '@/modules/inventory/services/componentsApi';
 import {
@@ -589,14 +592,12 @@ function TopologyWorkspaceInner({
           if (connectionPickerState.mode === 'add-to-canvas') {
             await addConnectionMutation.mutateAsync({ newConnection: payload });
           } else {
-            // Create connection + link to the selected visual edge
-            const createdEdge = await addConnectionMutation.mutateAsync({ newConnection: payload });
-            if (createdEdge.connection_id) {
-              await linkEdgeMutation.mutateAsync({
-                edgeId: connectionPickerState.edgeId,
-                connectionId: createdEdge.connection_id,
-              });
-            }
+            // Create the Connection record once, then link it to the existing visual edge (never create a duplicate edge!)
+            const createdConn = await createConnection(payload);
+            await linkEdgeMutation.mutateAsync({
+              edgeId: connectionPickerState.edgeId,
+              connectionId: createdConn.id,
+            });
           }
         }}
       />

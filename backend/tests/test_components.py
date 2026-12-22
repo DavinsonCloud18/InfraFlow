@@ -449,3 +449,104 @@ def test_phase1_to_phase2_migration_preserves_existing_phase1_diagrams(tmp_path:
         assert body["nodes"][0]["component_id"] is None
         assert body["nodes"][0]["component"] is None
         assert body["nodes"][0]["custom_label"] is None
+
+
+def test_preproduction_environment_and_smart_add_batch_create(client: TestClient) -> None:
+    # Smart Add creates multiple similar servers in PreProduction atomically
+    res = client.post(
+        "/api/v1/components/smart-add",
+        json={
+            "component_type": "application_server",
+            "environment": "preproduction",
+            "purpose": "API Worker Pool",
+            "operating_system": "RHEL 9.4",
+            "cpu_cores": 8,
+            "memory_gb": 32,
+            "storage_gb": 500,
+            "owner": "Platform Ops",
+            "items": [
+                {"name": "APP-PREPROD-01", "hostname": "app-preprod-01.corp.local", "ip_address": "10.20.1.11"},
+                {"name": "APP-PREPROD-02", "hostname": "app-preprod-02.corp.local", "ip_address": "10.20.1.12"},
+                {"name": "APP-PREPROD-03", "hostname": "app-preprod-03.corp.local", "ip_address": "10.20.1.13"},
+            ],
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["created_count"] == 3
+    assert [item["primary_ip"] for item in body["items"]] == [
+        "10.20.1.11",
+        "10.20.1.12",
+        "10.20.1.13",
+    ]
+    assert all(item["environment"] == "preproduction" for item in body["items"])
+
+    # Verify filter by environment=preproduction returns all 3 servers
+    filtered = client.get("/api/v1/components", params={"environment": "preproduction"}).json()
+    assert filtered["total"] == 3
+
+    # Verify invalid IP rejects the whole batch cleanly without partial creation
+    bad_res = client.post(
+        "/api/v1/components/smart-add",
+        json={
+            "component_type": "application_server",
+            "environment": "preproduction",
+            "items": [
+                {"name": "BAD-BATCH-01", "ip_address": "10.20.1.20"},
+                {"name": "BAD-BATCH-02", "ip_address": "999.999.1.1"},
+            ],
+        },
+    )
+    assert bad_res.status_code == 422
+    assert client.get("/api/v1/components", params={"environment": "preproduction"}).json()["total"] == 3
+
+
+def test_permanent_delete_only_allowed_for_archived_components_zones_and_connections(
+    client: TestClient,
+) -> None:
+    # Create zone, two components, and a connection
+    z_id = client.post(
+        "/api/v1/zones",
+        json={"name": "Temp Zone", "zone_type": "dmz", "environment": "testing"},
+    ).json()["id"]
+    c1_id = client.post(
+        "/api/v1/components",
+        json={"name": "DEL-SRV-01", "component_type": "application_server", "environment": "testing", "zone_id": z_id},
+    ).json()["id"]
+    c2_id = client.post(
+        "/api/v1/components",
+        json={"name": "DEL-DB-01", "component_type": "database_server", "environment": "testing", "zone_id": z_id},
+    ).json()["id"]
+    conn_id = client.post(
+        "/api/v1/connections",
+        json={
+            "name": "Temp Link",
+            "source_component_id": c1_id,
+            "destination_component_id": c2_id,
+            "ports": [{"protocol": "tcp", "port": 5432}],
+        },
+    ).json()["id"]
+
+    # Active items CANNOT be permanently deleted
+    assert client.delete(f"/api/v1/components/{c1_id}").status_code == 400
+    assert client.delete(f"/api/v1/zones/{z_id}").status_code == 400
+    assert client.delete(f"/api/v1/connections/{conn_id}").status_code == 400
+
+    # Archived component with an ACTIVE connection is blocked with 409
+    client.post(f"/api/v1/components/{c1_id}/archive")
+    assert client.delete(f"/api/v1/components/{c1_id}").status_code == 409
+
+    # Archive connection -> delete connection permanently succeeds (204)
+    client.post(f"/api/v1/connections/{conn_id}/archive")
+    assert client.delete(f"/api/v1/connections/{conn_id}").status_code == 204
+    assert client.get(f"/api/v1/connections/{conn_id}").status_code == 404
+
+    # Now archived component can be permanently deleted (204)
+    assert client.delete(f"/api/v1/components/{c1_id}").status_code == 204
+    assert client.get(f"/api/v1/components/{c1_id}").status_code == 404
+
+    # Archive zone -> permanently deleting zone unassigns remaining component cleanly
+    client.post(f"/api/v1/zones/{z_id}/archive")
+    assert client.delete(f"/api/v1/zones/{z_id}").status_code == 204
+    assert client.get(f"/api/v1/zones/{z_id}").status_code == 404
+    assert client.get(f"/api/v1/components/{c2_id}").json()["zone_id"] is None

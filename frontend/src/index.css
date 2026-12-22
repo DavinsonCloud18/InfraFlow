@@ -68,6 +68,27 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
+/* Keep arrow/edge labels always readable above nodes and zones */
+.react-flow__node-topologyZone {
+  z-index: 1 !important;
+}
+
+.react-flow__node-topologyNode {
+  z-index: 5 !important;
+}
+
+.react-flow__node-topologyNode.selected {
+  z-index: 10 !important;
+}
+
+.react-flow__edges {
+  z-index: 15 !important;
+}
+
+.react-flow__edgelabel-renderer {
+  z-index: 25 !important;
+}
+
 /* Night Mode polish for React Flow controls & minimap */
 .dark .react-flow__minimap {
   background-color: rgba(17, 24, 39, 0.95) !important;
