@@ -61,18 +61,24 @@ function savePreferences(prefs: AppPreferences): void {
   }
 }
 
-export function applyThemePreference(theme: ThemePreference): void {
-  if (typeof document === 'undefined') return;
-  const prefersDark =
+export function isDarkThemeActive(theme: ThemePreference): boolean {
+  if (theme === 'dark') return true;
+  if (theme === 'light') return false;
+  return (
     typeof window !== 'undefined' &&
     typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const shouldBeDark = theme === 'dark' || (theme === 'system' && prefersDark);
-  document.documentElement.classList.toggle('dark', shouldBeDark);
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+}
+
+export function applyThemePreference(theme: ThemePreference): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.classList.toggle('dark', isDarkThemeActive(theme));
 }
 
 interface PreferencesStoreState extends AppPreferences {
   updatePreferences: (patch: Partial<AppPreferences>) => void;
+  toggleNightMode: () => void;
   toggleSidebarCollapsed: () => void;
   resetPreferences: () => void;
 }
@@ -102,6 +108,11 @@ export const usePreferencesStore = create<PreferencesStoreState>((set, get) => (
     savePreferences(next);
     applyThemePreference(next.theme);
     set(next);
+  },
+
+  toggleNightMode: () => {
+    const currentlyDark = isDarkThemeActive(get().theme);
+    get().updatePreferences({ theme: currentlyDark ? 'light' : 'dark' });
   },
 
   toggleSidebarCollapsed: () => {

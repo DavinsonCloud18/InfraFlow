@@ -36,6 +36,7 @@ import {
   ZoneContainerNode,
   type TopologyZoneFlowNode,
 } from '@/modules/topology/components/ZoneContainerNode';
+import { isDarkThemeActive, usePreferencesStore } from '@/stores/usePreferencesStore';
 import { useTopologyStore } from '@/stores';
 
 type AnyFlowNode = TopologyFlowNode | TopologyZoneFlowNode;
@@ -59,6 +60,8 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const reactFlow = useReactFlow();
   const [spacePressed, setSpacePressed] = useState(false);
   const lastLoadedDiagramId = useRef<string | null>(null);
+  const theme = usePreferencesStore((s) => s.theme);
+  const isNightMode = isDarkThemeActive(theme);
 
   const diagramId = useTopologyStore((s) => s.diagramId);
   const diagramZones = useTopologyStore((s) => s.diagramZones);
@@ -446,7 +449,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-slate-50"
+      className="relative h-full w-full overflow-hidden bg-background"
       data-testid="topology-canvas-container"
     >
       <ReactFlow<AnyFlowNode, TopologyFlowEdge>
@@ -490,7 +493,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
             variant={BackgroundVariant.Dots}
             gap={CANVAS_GRID_SIZE}
             size={1.25}
-            color="#cbd5e1"
+            color={isNightMode ? '#334155' : '#cbd5e1'}
           />
         ) : null}
 
@@ -500,13 +503,13 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
             zoomable
             nodeStrokeWidth={2}
             nodeColor={(n) => {
-              if (n.type === 'topologyZone') return '#cbd5e1';
+              if (n.type === 'topologyZone') return isNightMode ? '#475569' : '#cbd5e1';
               const vt = n.data?.visualType as VisualNodeType | undefined;
               return vt && vt in VISUAL_NODE_TYPES
                 ? VISUAL_NODE_TYPES[vt].accentColor
                 : '#64748b';
             }}
-            className="!z-20 !rounded-lg !border !border-slate-200 !bg-white/95 !shadow-sm"
+            className="!z-20 !rounded-lg !border !border-border !bg-card/95 !shadow-sm"
           />
         ) : null}
       </ReactFlow>
@@ -516,7 +519,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
       {visualizationMode === 'network_flow' ? (
         <div
           data-testid="network-flow-mode-banner"
-          className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-blue-200 bg-white/95 px-3 py-1.5 text-[11px] text-slate-700 shadow-sm"
+          className="pointer-events-none absolute bottom-3 left-3 z-20 flex items-center gap-2 rounded-lg border border-blue-200 bg-card/95 px-3 py-1.5 text-[11px] text-foreground shadow-sm"
         >
           <span className="font-semibold text-blue-700">Network Flow View</span>
           <span>
@@ -545,7 +548,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
       {testingViewEnabled ? (
         <div
           data-testid="testing-view-legend"
-          className="pointer-events-auto absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-white/95 px-3 py-1.5 text-[11px] shadow-sm"
+          className="pointer-events-auto absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-card/95 px-3 py-1.5 text-[11px] shadow-sm"
         >
           <span className="font-semibold text-foreground">Testing View:</span>
           <span className="inline-flex items-center gap-1 text-emerald-700">

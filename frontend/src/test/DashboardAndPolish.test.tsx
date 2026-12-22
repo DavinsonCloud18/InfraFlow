@@ -231,4 +231,41 @@ describe('Phase 8 Dashboard, Global Search, Navigation & Settings', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(usePreferencesStore.getState().defaultExportFormat).toBe('png');
   });
+
+  it('toggles night mode directly from the global header button', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/health')) {
+        return jsonResponse({
+          status: 'ok',
+          application: 'InfraFlow API',
+          version: '0.1.0',
+          environment: 'development',
+          timestamp: '2026-12-22T10:00:00Z',
+          database: {
+            status: 'ok',
+            dialect: 'sqlite',
+            foreign_keys_enabled: true,
+            journal_mode: 'wal',
+          },
+        });
+      }
+      if (url.includes('/dashboard/overview')) return jsonResponse(mockDashboardOverview);
+      return jsonResponse({});
+    });
+
+    renderWithQuery(<App />);
+    const toggleBtn = await screen.findByTestId('night-mode-toggle');
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(usePreferencesStore.getState().theme).toBe('dark');
+    expect(toggleBtn).toHaveAttribute('aria-label', 'Switch to light mode');
+
+    fireEvent.click(toggleBtn);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(usePreferencesStore.getState().theme).toBe('light');
+    expect(toggleBtn).toHaveAttribute('aria-label', 'Switch to night mode');
+  });
 });

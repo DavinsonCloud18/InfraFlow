@@ -6,15 +6,17 @@ import {
   Layers,
   LayoutDashboard,
   Link2,
+  Moon,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
   Search,
   Settings,
+  Sun,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { usePreferencesStore } from '@/stores/usePreferencesStore';
+import { isDarkThemeActive, usePreferencesStore } from '@/stores/usePreferencesStore';
 import { cn } from '@/utils/cn';
 
 export type AppView =
@@ -63,6 +65,9 @@ export function AppShell({
 }: AppShellProps) {
   const sidebarCollapsed = usePreferencesStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = usePreferencesStore((s) => s.toggleSidebarCollapsed);
+  const theme = usePreferencesStore((s) => s.theme);
+  const toggleNightMode = usePreferencesStore((s) => s.toggleNightMode);
+  const isNightMode = isDarkThemeActive(theme);
 
   const activeNav = NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
 
@@ -166,6 +171,21 @@ export function AppShell({
             </button>
 
             {contextualAction ? <div className="hidden sm:block">{contextualAction}</div> : null}
+
+            <button
+              type="button"
+              onClick={toggleNightMode}
+              data-testid="night-mode-toggle"
+              aria-label={isNightMode ? 'Switch to light mode' : 'Switch to night mode'}
+              title={isNightMode ? 'Switch to Light Mode' : 'Switch to Night Mode'}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground"
+            >
+              {isNightMode ? (
+                <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
 
             <button
               type="button"

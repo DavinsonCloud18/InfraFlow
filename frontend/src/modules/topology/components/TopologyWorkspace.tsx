@@ -477,7 +477,7 @@ function TopologyWorkspaceInner({
           />
         </div>
       ) : (
-        <div className="flex flex-1 items-center justify-center bg-slate-50 p-6">
+        <div className="flex flex-1 items-center justify-center bg-background p-6">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 text-center shadow-xs">
             <h1 className="text-lg font-semibold text-foreground">
               Interactive Topology Workspace

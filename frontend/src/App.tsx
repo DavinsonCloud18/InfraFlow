@@ -32,9 +32,14 @@ export function App() {
   const [targetDiscoverySessionId, setTargetDiscoverySessionId] = useState<string | null>(null);
   const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
 
-  // Apply persisted Light / Dark / System theme to document root
+  // Apply persisted Light / Dark / System theme to document root & watch OS changes when in system mode
   useEffect(() => {
     applyThemePreference(theme);
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyThemePreference('system');
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
   }, [theme]);
 
   // Global Ctrl+K / Cmd+K shortcut for unified search

@@ -10,6 +10,7 @@ import {
 import type { ComponentLinkSummaryDto } from '@/modules/inventory/types';
 import { VISUAL_NODE_TYPES } from '@/modules/topology/constants';
 import type { NodeStyleData, VisualNodeType } from '@/modules/topology/types';
+import { isDarkThemeActive, usePreferencesStore } from '@/stores/usePreferencesStore';
 import { useTopologyStore } from '@/stores';
 import { cn } from '@/utils/cn';
 
@@ -48,6 +49,8 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
   const activeTool = useTopologyStore((s) => s.activeTool);
   const visualizationMode = useTopologyStore((s) => s.visualizationMode);
   const componentLabels = useTopologyStore((s) => s.displayConfig.componentLabels);
+  const theme = usePreferencesStore((s) => s.theme);
+  const isNightMode = isDarkThemeActive(theme);
   const beginInteraction = useTopologyStore((s) => s.beginInteraction);
   const commitInteraction = useTopologyStore((s) => s.commitInteraction);
   const updateNodesGeometryTransient = useTopologyStore((s) => s.updateNodesGeometryTransient);
@@ -67,11 +70,25 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
     : visualMeta.label;
 
   const bgColor =
-    data.styleData.background_color || (isArchived ? '#f8fafc' : visualMeta.defaultBackground);
+    data.styleData.background_color ||
+    (isNightMode
+      ? isArchived
+        ? '#111827'
+        : '#1e293b'
+      : isArchived
+        ? '#f8fafc'
+        : visualMeta.defaultBackground);
   const borderColor =
     data.styleData.border_color ||
-    (isArchived ? '#94a3b8' : useNeutralBorder ? '#cbd5e1' : linkedAccent);
-  const textColor = data.styleData.text_color || visualMeta.defaultText;
+    (isArchived
+      ? '#64748b'
+      : useNeutralBorder
+        ? isNightMode
+          ? '#475569'
+          : '#cbd5e1'
+        : linkedAccent);
+  const textColor =
+    data.styleData.text_color || (isNightMode ? '#f1f5f9' : visualMeta.defaultText);
   const borderStyle = data.styleData.border_style || (isArchived ? 'dashed' : 'solid');
   const showHandles = selected || activeTool === 'connect';
 

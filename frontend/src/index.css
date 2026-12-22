@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -17,6 +19,7 @@
 }
 
 :root {
+  color-scheme: light;
   --background: #f8fafc;
   --foreground: #0f172a;
   --card: #ffffff;
@@ -33,13 +36,14 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #0b1120;
   --foreground: #f1f5f9;
   --card: #111827;
   --card-foreground: #f1f5f9;
   --muted: #1e293b;
   --muted-foreground: #94a3b8;
-  --border: #334155;
+  --border: #273549;
   --primary: #3b82f6;
   --primary-foreground: #ffffff;
   --success: #22c55e;
@@ -62,4 +66,117 @@ select:focus-visible,
 textarea:focus-visible {
   outline: 2px solid var(--info);
   outline-offset: 2px;
+}
+
+/* Night Mode polish for React Flow controls & minimap */
+.dark .react-flow__minimap {
+  background-color: rgba(17, 24, 39, 0.95) !important;
+  border-color: #273549 !important;
+}
+
+.dark .react-flow__minimap-mask {
+  fill: rgba(11, 17, 32, 0.65);
+}
+
+.dark .react-flow__controls-button {
+  background-color: #111827;
+  border-color: #273549;
+  color: #e2e8f0;
+  fill: #e2e8f0;
+}
+
+.dark .react-flow__controls-button:hover {
+  background-color: #1e293b;
+}
+
+/* Night Mode high-contrast adaptations for soft status badges & tinted info/alert cards */
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/50,
+.dark .bg-emerald-50\/60,
+.dark .bg-emerald-50\/70 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+.dark .border-emerald-200,
+.dark .border-emerald-300 {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.dark .text-emerald-700,
+.dark .text-emerald-800,
+.dark .text-emerald-900 {
+  color: #6ee7b7;
+}
+
+.dark .bg-red-50,
+.dark .bg-red-50\/50,
+.dark .bg-red-50\/60,
+.dark .bg-red-50\/70 {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+.dark .border-red-200,
+.dark .border-red-300 {
+  border-color: rgba(239, 68, 68, 0.38);
+}
+.dark .text-red-700,
+.dark .text-red-800,
+.dark .text-red-900 {
+  color: #fca5a5;
+}
+
+.dark .bg-amber-50,
+.dark .bg-amber-50\/50,
+.dark .bg-amber-50\/70,
+.dark .bg-amber-50\/95,
+.dark .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.15);
+}
+.dark .border-amber-200,
+.dark .border-amber-300 {
+  border-color: rgba(245, 158, 11, 0.38);
+}
+.dark .text-amber-700,
+.dark .text-amber-800,
+.dark .text-amber-900,
+.dark .text-amber-950 {
+  color: #fcd34d;
+}
+
+.dark .bg-sky-50,
+.dark .bg-sky-50\/50,
+.dark .bg-sky-50\/80,
+.dark .bg-blue-50,
+.dark .bg-blue-50\/50,
+.dark .bg-blue-50\/95 {
+  background-color: rgba(59, 130, 246, 0.15);
+}
+.dark .border-sky-200,
+.dark .border-blue-200,
+.dark .border-blue-300 {
+  border-color: rgba(59, 130, 246, 0.38);
+}
+.dark .text-sky-700,
+.dark .text-sky-800,
+.dark .text-sky-900,
+.dark .text-blue-700,
+.dark .text-blue-800,
+.dark .text-blue-900 {
+  color: #93c5fd;
+}
+
+.dark .bg-slate-100,
+.dark .bg-slate-100\/80,
+.dark .bg-slate-100\/95 {
+  background-color: #1e293b;
+}
+.dark .border-slate-200,
+.dark .border-slate-300 {
+  border-color: #334155;
+}
+.dark .text-slate-500,
+.dark .text-slate-600,
+.dark .text-slate-700 {
+  color: #cbd5e1;
+}
+.dark .text-slate-800,
+.dark .text-slate-900 {
+  color: #f1f5f9;
 }

@@ -85,7 +85,7 @@ export function ErrorState({
         <button
           type="button"
           onClick={onRetry}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50"
+          className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-card px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-50"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Retry

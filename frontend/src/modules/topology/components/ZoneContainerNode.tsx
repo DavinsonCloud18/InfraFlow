@@ -99,12 +99,12 @@ export const ZoneContainerNode = memo(function ZoneContainerNode({
             />
           ) : null}
           {zoneDisplay.showName ? (
-            <span className="truncate text-xs font-semibold text-slate-800">
+            <span className="truncate text-xs font-semibold text-foreground">
               {zone?.name ?? 'Zone'}
             </span>
           ) : null}
           {zone && zoneDisplay.showType ? (
-            <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+            <span className="shrink-0 rounded bg-card/80 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {getZoneTypeLabel(zone.zone_type)}
             </span>
           ) : null}
@@ -115,7 +115,7 @@ export const ZoneContainerNode = memo(function ZoneContainerNode({
           ) : null}
         </div>
         {zone && zoneDisplay.showEnvironment && zone.environment !== 'unspecified' ? (
-          <span className="shrink-0 rounded bg-white/75 px-1.5 py-0.5 text-[10px] text-slate-600">
+          <span className="shrink-0 rounded bg-card/75 px-1.5 py-0.5 text-[10px] text-muted-foreground">
             {getEnvironmentDisplay(zone.environment)}
           </span>
         ) : null}

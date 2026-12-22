@@ -171,14 +171,14 @@ export const DirectionalTopologyEdge = memo(function DirectionalTopologyEdge({
               'nodrag nopan flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium shadow-2xs',
               data?.isSearchMatch ? 'ring-2 ring-amber-400' : '',
               testingMeta && testingSummary?.has_indirect_observations
-                ? 'border-blue-500 bg-white/95 ring-1 ring-blue-300'
+                ? 'border-blue-500 bg-card/95 ring-1 ring-blue-300 dark:ring-blue-500/40'
                 : isArchived
-                  ? 'border-slate-300 bg-slate-100/95 text-slate-500'
+                  ? 'border-border bg-muted/95 text-muted-foreground'
                   : isFlowMode && linked
-                    ? 'border-blue-400 bg-blue-50/95 font-mono font-semibold text-blue-900'
+                    ? 'border-blue-400 bg-blue-50/95 font-mono font-semibold text-blue-900 dark:bg-slate-900/95 dark:text-blue-300'
                     : linked
-                      ? 'border-blue-200 bg-white/95 font-mono text-slate-800'
-                      : 'border-slate-200 bg-white/95 text-slate-700',
+                      ? 'border-blue-200 bg-card/95 font-mono text-foreground'
+                      : 'border-border bg-card/95 text-foreground',
             )}
           >
             {testingMeta && testingSummary && testingSummary.ports.length > 0 ? (
