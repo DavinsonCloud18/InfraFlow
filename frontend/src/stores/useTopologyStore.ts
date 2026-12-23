@@ -310,6 +310,8 @@ export interface TopologyStoreState {
   ) => void;
 
   // Selection bulk mutations
+  groupSelectedNodes: () => void;
+  ungroupSelectedNodes: () => void;
   duplicateSelection: () => void;
   requestDeleteSelection: () => void;
   confirmDeleteNodesWithEdges: () => void;
@@ -990,6 +992,49 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
     });
   },
 
+  groupSelectedNodes: () => {
+    const state = get();
+    if (state.selectedNodeIds.length < 2) return;
+    const selectedSet = new Set(state.selectedNodeIds);
+    const groupId = createEntityId('grp');
+    const prevSnapshot = getCurrentSnapshot(state);
+    set({
+      nodes: state.nodes.map((n) =>
+        selectedSet.has(n.id) ? { ...n, styleData: { ...n.styleData, group_id: groupId } } : n,
+      ),
+      past: pushHistory(state.past, prevSnapshot),
+      future: [],
+      isDirty: true,
+      saveStatus: 'idle',
+    });
+  },
+
+  ungroupSelectedNodes: () => {
+    const state = get();
+    if (state.selectedNodeIds.length === 0) return;
+    const selectedSet = new Set(state.selectedNodeIds);
+    const targetGroupIds = new Set<string>();
+    for (const n of state.nodes) {
+      if (selectedSet.has(n.id) && n.styleData.group_id) {
+        targetGroupIds.add(n.styleData.group_id);
+      }
+    }
+    if (targetGroupIds.size === 0) return;
+
+    const prevSnapshot = getCurrentSnapshot(state);
+    set({
+      nodes: state.nodes.map((n) =>
+        n.styleData.group_id && targetGroupIds.has(n.styleData.group_id)
+          ? { ...n, styleData: { ...n.styleData, group_id: null } }
+          : n,
+      ),
+      past: pushHistory(state.past, prevSnapshot),
+      future: [],
+      isDirty: true,
+      saveStatus: 'idle',
+    });
+  },
+
   duplicateSelection: () => {
     const state = get();
     if (state.selectedNodeIds.length === 0 && !state.selectedAnnotationId) return;
@@ -1036,7 +1081,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
         label: `${node.linkedComponent?.name ?? node.label} (Copy)`,
         positionX: node.positionX + 32,
         positionY: node.positionY + 32,
-        styleData: { ...node.styleData },
+        styleData: { ...node.styleData, group_id: null },
       });
     }
 

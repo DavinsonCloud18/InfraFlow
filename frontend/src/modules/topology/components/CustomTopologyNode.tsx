@@ -81,6 +81,8 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
     ? getComponentTypeDisplay(linked.component_type, linked.custom_type_label)
     : visualMeta.label;
 
+  const hasCustomBg = Boolean(data.styleData.background_color);
+  const isDarkSurface = isNightMode && !hasCustomBg;
   const bgColor =
     data.styleData.background_color ||
     (isNightMode
@@ -99,8 +101,11 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
           ? '#475569'
           : '#cbd5e1'
         : linkedAccent);
+  const rawTextColor = data.styleData.text_color;
+  const isDefaultDarkInk = !rawTextColor || rawTextColor.toLowerCase() === '#0f172a';
   const textColor =
-    data.styleData.text_color || (isNightMode ? '#f1f5f9' : visualMeta.defaultText);
+    isDarkSurface && isDefaultDarkInk ? '#f1f5f9' : rawTextColor || visualMeta.defaultText;
+  const isGrouped = Boolean(data.styleData.group_id);
   const borderStyle = data.styleData.border_style || (isArchived ? 'dashed' : 'solid');
   const showHandles = selected || activeTool === 'connect';
 
@@ -213,20 +218,58 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
             </div>
           ) : null}
           {componentLabels.showType ? (
-            <div className="truncate text-[10px] text-slate-500">{subtitle}</div>
+            <div
+              className={cn(
+                'flex items-center gap-1 truncate text-[10px]',
+                isDarkSurface ? 'text-slate-300' : 'text-slate-500',
+              )}
+            >
+              <span className="truncate">{subtitle}</span>
+              {isGrouped ? (
+                <span
+                  className={cn(
+                    'shrink-0 rounded px-1 text-[8px] font-semibold uppercase',
+                    isDarkSurface
+                      ? 'bg-blue-500/25 text-blue-200'
+                      : 'bg-blue-100 text-blue-700',
+                  )}
+                >
+                  Grouped
+                </span>
+              ) : null}
+            </div>
           ) : null}
           {linked && componentLabels.showHostname && linked.hostname ? (
-            <div className="truncate font-mono text-[10px] text-slate-500">{linked.hostname}</div>
+            <div
+              className={cn(
+                'truncate font-mono text-[10px]',
+                isDarkSurface ? 'text-slate-300' : 'text-slate-500',
+              )}
+            >
+              {linked.hostname}
+            </div>
           ) : null}
           {linked &&
           ((componentLabels.showPrimaryIp && linked.primary_ip) ||
             (componentLabels.showEnvironment && linked.environment !== 'unspecified')) ? (
-            <div className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] text-slate-600">
+            <div
+              className={cn(
+                'mt-0.5 flex items-center gap-1.5 truncate text-[10px]',
+                isDarkSurface ? 'text-slate-200' : 'text-slate-600',
+              )}
+            >
               {componentLabels.showPrimaryIp && linked.primary_ip ? (
                 <span className="font-mono font-medium">{linked.primary_ip}</span>
               ) : null}
               {componentLabels.showEnvironment && linked.environment !== 'unspecified' ? (
-                <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-600">
+                <span
+                  className={cn(
+                    'rounded px-1 text-[9px]',
+                    isDarkSurface
+                      ? 'bg-slate-700/80 text-slate-200'
+                      : 'bg-slate-100 text-slate-600',
+                  )}
+                >
                   {getEnvironmentDisplay(linked.environment, linked.custom_environment_label)}
                 </span>
               ) : null}

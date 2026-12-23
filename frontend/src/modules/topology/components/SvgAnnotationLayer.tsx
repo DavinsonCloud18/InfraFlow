@@ -8,6 +8,7 @@ import {
   snapValue,
   type Point2D,
 } from '@/modules/topology/utils/geometry';
+import { isDarkThemeActive, usePreferencesStore } from '@/stores/usePreferencesStore';
 import { useTopologyStore } from '@/stores';
 
 type DrawingDraft =
@@ -32,6 +33,8 @@ interface SvgAnnotationLayerProps {
 export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProps) {
   const viewport = useViewport();
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const theme = usePreferencesStore((s) => s.theme);
+  const isNightMode = isDarkThemeActive(theme);
 
   const annotations = useTopologyStore((s) => s.annotations);
   const activeTool = useTopologyStore((s) => s.activeTool);
@@ -99,7 +102,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
     const [cx, cy] = clientToCanvas(event.clientX, event.clientY);
 
     if (activeTool === 'text') {
-      addAnnotation({
+      const created = addAnnotation({
         annotationType: 'text',
         positionX: snapValue(cx, snapToGrid),
         positionY: snapValue(cy, snapToGrid),
@@ -107,7 +110,6 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
         height: 40,
         content: 'Text annotation',
         styleData: {
-          text_color: '#0f172a',
           fill_color: 'transparent',
           stroke_color: 'transparent',
           font_size: 14,
@@ -115,6 +117,8 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
         },
       });
       setActiveTool('select');
+      setEditingAnnotationId(created.id);
+      setEditingContent(created.content);
       return;
     }
 
@@ -253,10 +257,20 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
   ) => {
     if (activeTool !== 'select' || event.button !== 0) return;
     event.stopPropagation();
+
+    // Double-click (detail >= 2) opens inline text editor immediately without starting a drag or pointer capture
+    if (mode === 'move' && event.detail >= 2 && annotation.annotationType !== 'freehand') {
+      event.preventDefault();
+      setDragState(null);
+      selectAnnotation(annotation.id);
+      setEditingAnnotationId(annotation.id);
+      setEditingContent(annotation.content ?? '');
+      return;
+    }
+
     selectAnnotation(annotation.id);
     beginInteraction();
     const [cx, cy] = clientToCanvas(event.clientX, event.clientY);
-    svgRef.current?.setPointerCapture?.(event.pointerId);
     setDragState({
       mode,
       annotationId: annotation.id,
@@ -307,9 +321,14 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
           const fill = ann.styleData.fill_color ?? 'transparent';
           const stroke = ann.styleData.stroke_color ?? '#3b82f6';
           const strokeWidth = ann.styleData.stroke_width ?? 2;
-          const textColor = ann.styleData.text_color ?? '#0f172a';
-          const fontSize = ann.styleData.font_size ?? 14;
           const opacity = ann.styleData.opacity ?? 1;
+          const rawTextColor = ann.styleData.text_color;
+          const isDefaultDarkText = !rawTextColor || rawTextColor.toLowerCase() === '#0f172a';
+          const textColor =
+            isNightMode && isDefaultDarkText && (fill === 'transparent' || opacity < 0.75)
+              ? '#f1f5f9'
+              : rawTextColor ?? '#0f172a';
+          const fontSize = ann.styleData.font_size ?? 14;
           const pointerClass = activeTool === 'select' ? 'pointer-events-auto cursor-move' : 'pointer-events-none';
 
           if (ann.annotationType === 'rectangle') {
@@ -427,6 +446,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
                   width={ann.width}
                   height={ann.height}
                   rx={4}
+                  pointerEvents="all"
                   fill={fill}
                   fillOpacity={fill === 'transparent' ? 0 : opacity}
                   stroke={isSelected ? '#2563eb' : stroke}

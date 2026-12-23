@@ -7,10 +7,12 @@ import {
   Copy,
   ExternalLink,
   Eye,
+  Group,
   Link2,
   Play,
   Plus,
   Trash2,
+  Ungroup,
   Unlink,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +83,8 @@ export function RightPropertiesPanel({
   const updateNode = useTopologyStore((s) => s.updateNode);
   const updateEdge = useTopologyStore((s) => s.updateEdge);
   const updateAnnotation = useTopologyStore((s) => s.updateAnnotation);
+  const groupSelectedNodes = useTopologyStore((s) => s.groupSelectedNodes);
+  const ungroupSelectedNodes = useTopologyStore((s) => s.ungroupSelectedNodes);
   const duplicateSelection = useTopologyStore((s) => s.duplicateSelection);
   const requestDeleteSelection = useTopologyStore((s) => s.requestDeleteSelection);
   const queryClient = useQueryClient();
@@ -1606,6 +1610,32 @@ export function RightPropertiesPanel({
               {selectedNodeIds.length} node(s), {selectedEdgeIds.length} edge(s)
             </p>
           </div>
+          {selectedNodeIds.length >= 2 ? (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={groupSelectedNodes}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                title="Group selected nodes so dragging any member moves the whole group (Ctrl+G)"
+              >
+                <Group className="h-3.5 w-3.5" aria-hidden="true" />
+                Group
+              </button>
+              {nodes.some(
+                (n) => selectedNodeIds.includes(n.id) && Boolean(n.styleData.group_id),
+              ) ? (
+                <button
+                  type="button"
+                  onClick={ungroupSelectedNodes}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                  title="Ungroup selected nodes (Ctrl+Shift+G)"
+                >
+                  <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
+                  Ungroup
+                </button>
+              ) : null}
+            </div>
+          ) : null}
           <div className="flex gap-2">
             {selectedNodeIds.length > 0 ? (
               <button
@@ -1654,8 +1684,10 @@ export function RightPropertiesPanel({
               <li><kbd className="rounded bg-muted px-1">Ctrl+S</kbd> Save diagram</li>
               <li><kbd className="rounded bg-muted px-1">Ctrl+Z</kbd> / <kbd className="rounded bg-muted px-1">Ctrl+Shift+Z</kbd> Undo / Redo</li>
               <li><kbd className="rounded bg-muted px-1">Ctrl+D</kbd> Duplicate selection</li>
+              <li><kbd className="rounded bg-muted px-1">Ctrl+G</kbd> / <kbd className="rounded bg-muted px-1">Ctrl+Shift+G</kbd> Group / Ungroup</li>
+              <li><kbd className="rounded bg-muted px-1">Shift+Drag</kbd> Box select</li>
               <li><kbd className="rounded bg-muted px-1">Del</kbd> Delete selection</li>
-              <li><kbd className="rounded bg-muted px-1">Space+Drag</kbd> Pan canvas</li>
+              <li><kbd className="rounded bg-muted px-1">Drag / Scroll</kbd> Pan canvas</li>
             </ul>
           </div>
         </div>

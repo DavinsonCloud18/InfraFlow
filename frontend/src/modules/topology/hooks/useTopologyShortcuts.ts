@@ -68,6 +68,18 @@ export function useTopologyShortcuts({ onSave, enabled }: UseTopologyShortcutsOp
         return;
       }
 
+      if (mod && key === 'g' && !event.shiftKey) {
+        event.preventDefault();
+        store.groupSelectedNodes();
+        return;
+      }
+
+      if (mod && key === 'g' && event.shiftKey) {
+        event.preventDefault();
+        store.ungroupSelectedNodes();
+        return;
+      }
+
       if (event.key === 'Delete' || event.key === 'Backspace') {
         if (
           store.selectedNodeIds.length > 0 ||

@@ -77,6 +77,7 @@ class NodeStyleData(BaseModel):
     border_color: str | None = None
     text_color: str | None = None
     border_style: StrokeStyle | None = None
+    group_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("background_color", "border_color", "text_color")
     @classmethod

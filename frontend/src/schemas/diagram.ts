@@ -26,6 +26,7 @@ export const nodeStyleDataSchema = z.object({
   border_color: z.string().nullable().optional(),
   text_color: z.string().nullable().optional(),
   border_style: strokeStyleSchema.nullable().optional(),
+  group_id: z.string().nullable().optional(),
 });
 
 export const edgeStyleDataSchema = z.object({

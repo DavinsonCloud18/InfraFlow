@@ -4,6 +4,7 @@ import {
   BackgroundVariant,
   MarkerType,
   MiniMap,
+  PanOnScrollMode,
   ReactFlow,
   SelectionMode,
   useReactFlow,
@@ -358,8 +359,22 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
             }
           } else {
             nodeSelectionChanged = true;
-            if (change.selected) nextSelectedNodes.add(change.id);
-            else nextSelectedNodes.delete(change.id);
+            if (change.selected) {
+              nextSelectedNodes.add(change.id);
+              // Expand selection to include all sibling nodes in the same visual group
+              const allNodes = useTopologyStore.getState().nodes;
+              const clickedNode = allNodes.find((n) => n.id === change.id);
+              const gid = clickedNode?.styleData.group_id;
+              if (gid) {
+                for (const sibling of allNodes) {
+                  if (sibling.styleData.group_id === gid) {
+                    nextSelectedNodes.add(sibling.id);
+                  }
+                }
+              }
+            } else {
+              nextSelectedNodes.delete(change.id);
+            }
           }
         }
       }
@@ -489,16 +504,19 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
         nodesDraggable={activeTool === 'select' && !spacePressed}
         nodesConnectable={isSelectOrConnect}
         elementsSelectable={isSelectOrConnect && !spacePressed}
-        selectionOnDrag={activeTool === 'select' && !spacePressed}
+        selectionOnDrag={false}
+        selectionKeyCode="Shift"
         selectionMode={SelectionMode.Partial}
-        panOnDrag={spacePressed ? [0, 1, 2] : [1, 2]}
-        zoomOnScroll
+        panOnDrag={activeTool === 'select' || spacePressed ? [0, 1, 2] : [1, 2]}
+        panOnScroll
+        panOnScrollMode={PanOnScrollMode.Free}
+        zoomOnPinch
         deleteKeyCode={null}
         multiSelectionKeyCode="Shift"
         proOptions={{ hideAttribution: true }}
         className={
-          spacePressed
-            ? 'cursor-grab'
+          spacePressed || activeTool === 'select'
+            ? 'cursor-grab active:cursor-grabbing'
             : activeTool === 'add-node'
               ? 'cursor-copy'
               : activeTool === 'connect'

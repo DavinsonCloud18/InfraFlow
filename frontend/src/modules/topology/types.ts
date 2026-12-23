@@ -113,6 +113,7 @@ export interface NodeStyleData {
   border_color?: string | null;
   text_color?: string | null;
   border_style?: StrokeStyle | null;
+  group_id?: string | null;
 }
 
 export interface EdgeStyleData {
