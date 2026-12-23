@@ -14,6 +14,7 @@ import {
 import { apiRequest } from '@/services/api/client';
 import type { SaveConnectionPayload } from '@/modules/connections/services/connectionsApi';
 import type { CreateComponentPayload } from '@/modules/inventory/services/componentsApi';
+import type { EnvironmentType } from '@/modules/inventory/types';
 import type {
   EdgeType,
   TopologyAnnotation,
@@ -26,6 +27,7 @@ import type {
 export interface CreateDiagramPayload {
   name: string;
   description?: string | null;
+  environment: EnvironmentType;
 }
 
 export interface UpdateDiagramPayload {
@@ -85,6 +87,20 @@ export async function updateDiagram(
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
+  return diagramDetailSchema.parse(data);
+}
+
+export async function changeDiagramEnvironment(
+  diagramId: string,
+  environment: EnvironmentType,
+): Promise<DiagramDetailDto> {
+  const data = await apiRequest<unknown>(
+    `/diagrams/${encodeURIComponent(diagramId)}/environment`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ environment }),
+    },
+  );
   return diagramDetailSchema.parse(data);
 }
 

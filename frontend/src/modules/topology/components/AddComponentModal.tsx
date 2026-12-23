@@ -11,10 +11,12 @@ import {
   listComponents,
   type CreateComponentPayload,
 } from '@/modules/inventory/services/componentsApi';
+import type { EnvironmentType } from '@/modules/inventory/types';
 
 interface AddComponentModalProps {
   isOpen: boolean;
   mode: 'add-to-canvas' | 'link-existing-node';
+  diagramEnvironment?: EnvironmentType;
   isBusy?: boolean;
   onClose: () => void;
   onSelectExisting: (componentId: string) => Promise<void>;
@@ -24,6 +26,7 @@ interface AddComponentModalProps {
 export function AddComponentModal({
   isOpen,
   mode,
+  diagramEnvironment,
   isBusy = false,
   onClose,
   onSelectExisting,
@@ -33,12 +36,16 @@ export function AddComponentModal({
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Only Active components are eligible for new placement or linking (Phase 2 Section 9.6)
+  const envFilter =
+    diagramEnvironment && diagramEnvironment !== 'unspecified' ? diagramEnvironment : undefined;
+
+  // Only Active components assigned to the topology environment are eligible (Phase 9 Section 3.3)
   const activeComponentsQuery = useQuery({
-    queryKey: ['components', 'picker', search],
+    queryKey: ['components', 'picker', search, envFilter],
     queryFn: () =>
       listComponents({
         search,
+        environment: envFilter,
         status: 'active',
         sort_by: 'name',
         sort_order: 'asc',

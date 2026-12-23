@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.exceptions import InfraFlowError
 from app.models.component import InfrastructureComponent
 from app.models.connection import Connection, ConnectionPort, utc_now
+from app.models.hosting import ComponentEnvironmentAssignment
 from app.repositories.component_repository import ComponentRepository
 from app.repositories.connection_repository import ConnectionRepository
 from app.schemas.component import IPAddressResponse
@@ -89,7 +90,7 @@ def _to_summary(conn: Connection) -> ConnectionSummaryResponse:
         destination_component_id=conn.destination_component_id,
         destination_component_name=conn.destination_component.name,
         destination_component_status=conn.destination_component.status,  # type: ignore[arg-type]
-        environment=conn.source_component.environment,  # type: ignore[arg-type]
+        environment=conn.environment or conn.source_component.environment,  # type: ignore[arg-type]
         purpose=conn.purpose,
         description=conn.description,
         status=conn.status,  # type: ignore[arg-type]
@@ -116,7 +117,7 @@ def _to_detail(conn: Connection) -> ConnectionDetailResponse:
         name=conn.name,
         purpose=conn.purpose,
         description=conn.description,
-        environment=conn.source_component.environment,  # type: ignore[arg-type]
+        environment=conn.environment or conn.source_component.environment,  # type: ignore[arg-type]
         status=conn.status,  # type: ignore[arg-type]
         requires_attention=_requires_attention(conn),
         source_component=_to_endpoint_summary(conn.source_component),
@@ -174,13 +175,131 @@ class ConnectionService:
             total_pages=total_pages,
         )
 
+    def _resolve_endpoint_assignments(
+        self,
+        src: InfrastructureComponent,
+        dst: InfrastructureComponent,
+        *,
+        requested_env: str | None = None,
+        source_assignment_id: str | None = None,
+        destination_assignment_id: str | None = None,
+    ) -> tuple[str, str | None, str | None]:
+        """Resolve unambiguous active ComponentEnvironmentAssignments in the same environment."""
+        from sqlalchemy import select
+
+        src_asgns = list(
+            self._session.scalars(
+                select(ComponentEnvironmentAssignment).where(
+                    ComponentEnvironmentAssignment.component_id == src.id,
+                    ComponentEnvironmentAssignment.status == "active",
+                )
+            )
+        )
+        dst_asgns = list(
+            self._session.scalars(
+                select(ComponentEnvironmentAssignment).where(
+                    ComponentEnvironmentAssignment.component_id == dst.id,
+                    ComponentEnvironmentAssignment.status == "active",
+                )
+            )
+        )
+
+        # If explicit assignment IDs are given, validate them directly
+        if source_assignment_id or destination_assignment_id:
+            s_match = (
+                next((a for a in src_asgns if a.id == source_assignment_id), None)
+                if source_assignment_id
+                else None
+            )
+            d_match = (
+                next((a for a in dst_asgns if a.id == destination_assignment_id), None)
+                if destination_assignment_id
+                else None
+            )
+            if source_assignment_id and s_match is None:
+                raise InfraFlowError(
+                    "Source environment assignment not found or archived.",
+                    code="ASSIGNMENT_NOT_FOUND",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            if destination_assignment_id and d_match is None:
+                raise InfraFlowError(
+                    "Destination environment assignment not found or archived.",
+                    code="ASSIGNMENT_NOT_FOUND",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            if s_match and d_match and s_match.environment != d_match.environment:
+                raise InfraFlowError(
+                    f"Cross-environment connection rejected: source assignment is '{s_match.environment}' "
+                    f"while destination assignment is '{d_match.environment}'.",
+                    code="ENVIRONMENT_MISMATCH",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            resolved_env = (
+                s_match.environment
+                if s_match
+                else (d_match.environment if d_match else requested_env or src.environment)
+            )
+            if requested_env and resolved_env != requested_env:
+                raise InfraFlowError(
+                    f"Requested environment '{requested_env}' does not match endpoint assignment environment '{resolved_env}'.",
+                    code="ENVIRONMENT_MISMATCH",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            if s_match is None:
+                s_match = next((a for a in src_asgns if a.environment == resolved_env), None)
+            if d_match is None:
+                d_match = next((a for a in dst_asgns if a.environment == resolved_env), None)
+            if s_match is None or d_match is None:
+                raise InfraFlowError(
+                    f"Both components must have active environment assignments in '{resolved_env}'.",
+                    code="ENVIRONMENT_MISMATCH",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            return resolved_env, s_match.id, d_match.id
+
+        # If requested_env is specified, match active assignments in that exact environment
+        if requested_env:
+            s_match = next((a for a in src_asgns if a.environment == requested_env), None)
+            d_match = next((a for a in dst_asgns if a.environment == requested_env), None)
+            if s_match is None or d_match is None:
+                raise InfraFlowError(
+                    f"Both '{src.name}' and '{dst.name}' must have active assignments in '{requested_env}'.",
+                    code="ENVIRONMENT_MISMATCH",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
+            return requested_env, s_match.id, d_match.id
+
+        # Otherwise infer shared active environment(s)
+        src_by_env = {a.environment: a for a in src_asgns}
+        dst_by_env = {a.environment: a for a in dst_asgns}
+        common_envs = sorted(set(src_by_env.keys()) & set(dst_by_env.keys()))
+        if len(common_envs) == 1:
+            env = common_envs[0]
+            return env, src_by_env[env].id, dst_by_env[env].id
+        if len(common_envs) > 1:
+            raise InfraFlowError(
+                f"Components '{src.name}' and '{dst.name}' share multiple active environments "
+                f"({', '.join(common_envs)}). Specify 'environment' or assignment IDs explicitly.",
+                code="AMBIGUOUS_ENVIRONMENT_ASSIGNMENT",
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            )
+        raise InfraFlowError(
+            f"Source ('{src.name}') and destination ('{dst.name}') do not share an active environment.",
+            code="ENVIRONMENT_MISMATCH",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        )
+
     def _validate_endpoints(
         self,
         source_id: str,
         dest_id: str,
         *,
         allow_existing_archived_pair: tuple[str, str] | None = None,
-    ) -> tuple[InfrastructureComponent, InfrastructureComponent]:
+        requested_env: str | None = None,
+        source_assignment_id: str | None = None,
+        destination_assignment_id: str | None = None,
+    ) -> tuple[InfrastructureComponent, InfrastructureComponent, str, str | None, str | None]:
         if source_id == dest_id:
             raise InfraFlowError(
                 "Source and destination components cannot be the same.",
@@ -203,14 +322,6 @@ class ConnectionService:
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
-        if src.environment != dst.environment:
-            raise InfraFlowError(
-                f"Source ('{src.environment}') and destination ('{dst.environment}') "
-                "must belong to the same environment.",
-                code="ENVIRONMENT_MISMATCH",
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            )
-
         prev_src_id = allow_existing_archived_pair[0] if allow_existing_archived_pair else None
         prev_dst_id = allow_existing_archived_pair[1] if allow_existing_archived_pair else None
 
@@ -227,13 +338,21 @@ class ConnectionService:
                 status_code=status.HTTP_409_CONFLICT,
             )
 
-        return src, dst
+        resolved_env, resolved_src_asgn, resolved_dst_asgn = self._resolve_endpoint_assignments(
+            src,
+            dst,
+            requested_env=requested_env,
+            source_assignment_id=source_assignment_id,
+            destination_assignment_id=destination_assignment_id,
+        )
+        return src, dst, resolved_env, resolved_src_asgn, resolved_dst_asgn
 
     def _validate_no_duplicate_active_connection(
         self,
         source_id: str,
         dest_id: str,
         *,
+        environment: str | None = None,
         source_name: str | None = None,
         dest_name: str | None = None,
         exclude_connection_id: str | None = None,
@@ -245,6 +364,8 @@ class ConnectionService:
             Connection.destination_component_id == dest_id,
             Connection.status == "active",
         )
+        if environment is not None:
+            stmt = stmt.where(Connection.environment == environment)
         if exclude_connection_id is not None:
             stmt = stmt.where(Connection.id != exclude_connection_id)
 
@@ -253,19 +374,24 @@ class ConnectionService:
             src_label = source_name or source_id
             dst_label = dest_name or dest_id
             raise InfraFlowError(
-                f"An active connection from '{src_label}' to '{dst_label}' already exists. "
+                f"An active connection from '{src_label}' to '{dst_label}' already exists in '{existing.environment}'. "
                 "Edit the existing connection to add more ports instead of creating a duplicate.",
                 code="DUPLICATE_CONNECTION",
                 status_code=status.HTTP_409_CONFLICT,
             )
 
     def create_connection_in_session(self, payload: ConnectionCreateRequest) -> Connection:
-        src, dst = self._validate_endpoints(
-            payload.source_component_id, payload.destination_component_id
+        src, dst, resolved_env, src_asgn_id, dst_asgn_id = self._validate_endpoints(
+            payload.source_component_id,
+            payload.destination_component_id,
+            requested_env=payload.environment,
+            source_assignment_id=payload.source_assignment_id,
+            destination_assignment_id=payload.destination_assignment_id,
         )
         self._validate_no_duplicate_active_connection(
             payload.source_component_id,
             payload.destination_component_id,
+            environment=resolved_env,
             source_name=src.name,
             dest_name=dst.name,
         )
@@ -273,8 +399,11 @@ class ConnectionService:
         conn = Connection(
             id=f"conn_{uuid4().hex[:16]}",
             name=payload.name,
+            environment=resolved_env,
             source_component_id=payload.source_component_id,
             destination_component_id=payload.destination_component_id,
+            source_assignment_id=src_asgn_id,
+            destination_assignment_id=dst_asgn_id,
             purpose=payload.purpose,
             description=payload.description,
             status="active",
@@ -338,22 +467,29 @@ class ConnectionService:
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
-        src, dst = self._validate_endpoints(
+        src, dst, resolved_env, src_asgn_id, dst_asgn_id = self._validate_endpoints(
             payload.source_component_id,
             payload.destination_component_id,
             allow_existing_archived_pair=(
                 conn.source_component_id,
                 conn.destination_component_id,
             ),
+            requested_env=payload.environment or conn.environment,
+            source_assignment_id=payload.source_assignment_id,
+            destination_assignment_id=payload.destination_assignment_id,
         )
         if conn.status == "active":
             self._validate_no_duplicate_active_connection(
                 payload.source_component_id,
                 payload.destination_component_id,
+                environment=resolved_env,
                 source_name=src.name,
                 dest_name=dst.name,
                 exclude_connection_id=conn.id,
             )
+        conn.environment = resolved_env
+        conn.source_assignment_id = src_asgn_id
+        conn.destination_assignment_id = dst_asgn_id
 
         now = utc_now()
         try:
@@ -433,6 +569,7 @@ class ConnectionService:
             self._validate_no_duplicate_active_connection(
                 conn.source_component_id,
                 conn.destination_component_id,
+                environment=conn.environment,
                 source_name=conn.source_component.name,
                 dest_name=conn.destination_component.name,
                 exclude_connection_id=conn.id,

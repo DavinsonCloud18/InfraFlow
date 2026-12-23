@@ -9,12 +9,14 @@ from app.models.discovery import (
     DiscoveryPortResult,
     DiscoverySession,
 )
+from app.models.hosting import ComponentEnvironmentAssignment, HostingRelationship
 from app.models.metadata import AppMetadata
 from app.models.network_test import NetworkTest
 from app.models.zone import Zone
 
 __all__ = [
     "AppMetadata",
+    "ComponentEnvironmentAssignment",
     "ComponentIPAddress",
     "Connection",
     "ConnectionPort",
@@ -27,6 +29,7 @@ __all__ = [
     "DiscoveryImportRecord",
     "DiscoveryPortResult",
     "DiscoverySession",
+    "HostingRelationship",
     "InfrastructureComponent",
     "NetworkTest",
     "Zone",

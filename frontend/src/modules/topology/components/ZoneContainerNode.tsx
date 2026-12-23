@@ -113,6 +113,11 @@ export const ZoneContainerNode = memo(function ZoneContainerNode({
               Archived
             </span>
           ) : null}
+          {data.visualSettings.group_id ? (
+            <span className="shrink-0 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-indigo-700">
+              Grouped
+            </span>
+          ) : null}
         </div>
         {zone && zoneDisplay.showEnvironment && zone.environment !== 'unspecified' ? (
           <span className="shrink-0 rounded bg-card/75 px-1.5 py-0.5 text-[10px] text-muted-foreground">

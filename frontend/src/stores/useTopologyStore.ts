@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { EnvironmentType } from '@/modules/inventory/types';
 import type {
   DiagramDetailDto,
   DiagramEdgeDto,
@@ -116,6 +117,8 @@ function dtoToTopologyState(dto: DiagramDetailDto): {
   diagramId: string;
   diagramName: string;
   diagramDescription: string | null;
+  diagramEnvironment: EnvironmentType;
+  diagramEnvironmentReviewRequired: boolean;
   viewport: ViewportState;
   diagramZones: TopologyDiagramZone[];
   nodes: TopologyNode[];
@@ -127,6 +130,8 @@ function dtoToTopologyState(dto: DiagramDetailDto): {
     diagramId: dto.id,
     diagramName: dto.name,
     diagramDescription: dto.description,
+    diagramEnvironment: dto.environment ?? 'unspecified',
+    diagramEnvironmentReviewRequired: Boolean(dto.environment_review_required),
     viewport: {
       x: dto.viewport.x,
       y: dto.viewport.y,
@@ -150,11 +155,20 @@ function dtoToTopologyState(dto: DiagramDetailDto): {
   };
 }
 
+export interface TopologyClipboard {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  annotations: TopologyAnnotation[];
+  pasteCount: number;
+}
+
 export interface TopologyStoreState {
   // Persistent diagram state (single source of truth)
   diagramId: string | null;
   diagramName: string;
   diagramDescription: string | null;
+  diagramEnvironment: EnvironmentType;
+  diagramEnvironmentReviewRequired: boolean;
   viewport: ViewportState;
   diagramZones: TopologyDiagramZone[];
   nodes: TopologyNode[];
@@ -170,9 +184,11 @@ export interface TopologyStoreState {
   activeTool: ActiveTool;
   activeNodeType: VisualNodeType;
   selectedZoneId: string | null;
+  selectedZoneIds: string[];
   selectedNodeIds: string[];
   selectedEdgeIds: string[];
   selectedAnnotationId: string | null;
+  selectedAnnotationIds: string[];
   showGrid: boolean;
   snapToGrid: boolean;
   showMinimap: boolean;
@@ -183,6 +199,7 @@ export interface TopologyStoreState {
   displayConfig: VisualizationDisplayConfig;
   selectionClearedNotice: string | null;
   searchQuery: string;
+  clipboard: TopologyClipboard | null;
   pendingDeleteConfirmation: PendingDeleteConfirmation | null;
   isDirty: boolean;
   saveStatus: SaveStatus;
@@ -208,7 +225,17 @@ export interface TopologyStoreState {
   setViewport: (viewport: ViewportState) => void;
   selectDiagramZone: (diagramZoneId: string | null) => void;
   setSelection: (nodeIds: string[], edgeIds: string[]) => void;
+  setUnifiedSelection: (
+    selection: {
+      nodeIds?: string[];
+      edgeIds?: string[];
+      zoneIds?: string[];
+      annotationIds?: string[];
+    },
+    options?: { expandGroups?: boolean },
+  ) => void;
   selectAnnotation: (annotationId: string | null) => void;
+  toggleAnnotationSelection: (annotationId: string, additive: boolean) => void;
   selectAll: () => void;
   clearSelection: () => void;
   toggleGrid: () => void;
@@ -308,10 +335,15 @@ export interface TopologyStoreState {
     }>,
     options?: { recordHistory?: boolean },
   ) => void;
+  updateAnnotationsGeometryTransient: (
+    updates: { id: string; positionX?: number; positionY?: number; width?: number; height?: number }[],
+  ) => void;
 
   // Selection bulk mutations
   groupSelectedNodes: () => void;
   ungroupSelectedNodes: () => void;
+  copySelection: () => void;
+  pasteClipboard: () => void;
   duplicateSelection: () => void;
   requestDeleteSelection: () => void;
   confirmDeleteNodesWithEdges: () => void;
@@ -339,10 +371,75 @@ function pushHistory(past: DiagramSnapshot[], snapshot: DiagramSnapshot): Diagra
   return next;
 }
 
+function buildSelectionSlice(
+  nodeIds: string[],
+  edgeIds: string[],
+  zoneIds: string[],
+  annotationIds: string[],
+) {
+  const uniqueNodes = Array.from(new Set(nodeIds));
+  const uniqueEdges = Array.from(new Set(edgeIds));
+  const uniqueZones = Array.from(new Set(zoneIds));
+  const uniqueAnnotations = Array.from(new Set(annotationIds));
+  const totalCount =
+    uniqueNodes.length + uniqueEdges.length + uniqueZones.length + uniqueAnnotations.length;
+  return {
+    selectedNodeIds: uniqueNodes,
+    selectedEdgeIds: uniqueEdges,
+    selectedZoneIds: uniqueZones,
+    selectedAnnotationIds: uniqueAnnotations,
+    selectedZoneId: totalCount === 1 && uniqueZones.length === 1 ? uniqueZones[0] : null,
+    selectedAnnotationId:
+      totalCount === 1 && uniqueAnnotations.length === 1 ? uniqueAnnotations[0] : null,
+  };
+}
+
+function expandGroupsForSelection(
+  state: Pick<TopologyStoreState, 'nodes' | 'diagramZones' | 'annotations'>,
+  nodeIds: string[],
+  zoneIds: string[],
+  annotationIds: string[],
+): { nodeIds: string[]; zoneIds: string[]; annotationIds: string[] } {
+  const nodeSet = new Set(nodeIds);
+  const zoneSet = new Set(zoneIds);
+  const annSet = new Set(annotationIds);
+  const groupIds = new Set<string>();
+
+  for (const n of state.nodes) {
+    if (nodeSet.has(n.id) && n.styleData.group_id) groupIds.add(n.styleData.group_id);
+  }
+  for (const z of state.diagramZones) {
+    if (zoneSet.has(z.id) && z.visualSettings.group_id) groupIds.add(z.visualSettings.group_id);
+  }
+  for (const a of state.annotations) {
+    if (annSet.has(a.id) && a.styleData.group_id) groupIds.add(a.styleData.group_id);
+  }
+
+  if (groupIds.size > 0) {
+    for (const n of state.nodes) {
+      if (n.styleData.group_id && groupIds.has(n.styleData.group_id)) nodeSet.add(n.id);
+    }
+    for (const z of state.diagramZones) {
+      if (z.visualSettings.group_id && groupIds.has(z.visualSettings.group_id)) zoneSet.add(z.id);
+    }
+    for (const a of state.annotations) {
+      if (a.styleData.group_id && groupIds.has(a.styleData.group_id)) annSet.add(a.id);
+    }
+  }
+
+  return {
+    nodeIds: Array.from(nodeSet),
+    zoneIds: Array.from(zoneSet),
+    annotationIds: Array.from(annSet),
+  };
+}
+
 export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
   diagramId: null,
   diagramName: '',
   diagramDescription: null,
+  diagramEnvironment: 'unspecified',
+  diagramEnvironmentReviewRequired: false,
   viewport: { x: 0, y: 0, zoom: 1 },
   diagramZones: [],
   nodes: [],
@@ -356,9 +453,11 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
   activeTool: 'select',
   activeNodeType: 'generic_server',
   selectedZoneId: null,
+  selectedZoneIds: [],
   selectedNodeIds: [],
   selectedEdgeIds: [],
   selectedAnnotationId: null,
+  selectedAnnotationIds: [],
   showGrid: true,
   snapToGrid: false,
   showMinimap: true,
@@ -377,6 +476,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
   },
   selectionClearedNotice: null,
   searchQuery: '',
+  clipboard: null,
   pendingDeleteConfirmation: null,
   isDirty: false,
   saveStatus: 'idle',
@@ -392,9 +492,11 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       interactionOriginSnapshot: null,
       activeTool: 'select',
       selectedZoneId: null,
+      selectedZoneIds: [],
       selectedNodeIds: [],
       selectedEdgeIds: [],
       selectedAnnotationId: null,
+      selectedAnnotationIds: [],
       pendingDeleteConfirmation: null,
       isDirty: false,
       saveStatus: 'saved',
@@ -448,21 +550,31 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
           ? state.diagramZones.map((z) => (z.id === mapped.id ? mapped : z))
           : [...state.diagramZones, mapped],
         selectedZoneId: mapped.id,
+        selectedZoneIds: [mapped.id],
         selectedNodeIds: [],
         selectedEdgeIds: [],
         selectedAnnotationId: null,
+        selectedAnnotationIds: [],
       };
     });
   },
 
   removeDiagramZoneLocal: (diagramZoneId) => {
-    set((state) => ({
-      diagramZones: state.diagramZones.filter((z) => z.id !== diagramZoneId),
-      nodes: state.nodes.map((n) =>
-        n.diagramZoneId === diagramZoneId ? { ...n, diagramZoneId: null } : n,
-      ),
-      selectedZoneId: state.selectedZoneId === diagramZoneId ? null : state.selectedZoneId,
-    }));
+    set((state) => {
+      const nextZones = state.selectedZoneIds.filter((id) => id !== diagramZoneId);
+      return {
+        diagramZones: state.diagramZones.filter((z) => z.id !== diagramZoneId),
+        nodes: state.nodes.map((n) =>
+          n.diagramZoneId === diagramZoneId ? { ...n, diagramZoneId: null } : n,
+        ),
+        ...buildSelectionSlice(
+          state.selectedNodeIds,
+          state.selectedEdgeIds,
+          nextZones,
+          state.selectedAnnotationIds,
+        ),
+      };
+    });
   },
 
   upsertPersistedNode: (nodeDto) => {
@@ -474,10 +586,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
         : [...state.nodes, mapped];
       return {
         nodes: nextNodes,
-        selectedZoneId: null,
-        selectedNodeIds: [mapped.id],
-        selectedEdgeIds: [],
-        selectedAnnotationId: null,
+        ...buildSelectionSlice([mapped.id], [], [], []),
       };
     });
   },
@@ -491,10 +600,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
         : [...state.edges, mapped];
       return {
         edges: nextEdges,
-        selectedZoneId: null,
-        selectedNodeIds: [],
-        selectedEdgeIds: [mapped.id],
-        selectedAnnotationId: null,
+        ...buildSelectionSlice([], [mapped.id], [], []),
       };
     });
   },
@@ -504,6 +610,8 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       diagramId: null,
       diagramName: '',
       diagramDescription: null,
+      diagramEnvironment: 'unspecified',
+      diagramEnvironmentReviewRequired: false,
       viewport: { x: 0, y: 0, zoom: 1 },
       diagramZones: [],
       nodes: [],
@@ -512,10 +620,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       past: [],
       future: [],
       interactionOriginSnapshot: null,
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [], [], []),
       pendingDeleteConfirmation: null,
       isDirty: false,
       saveStatus: 'idle',
@@ -533,6 +638,8 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
     set({
       diagramName: synced.diagramName,
       diagramDescription: synced.diagramDescription,
+      diagramEnvironment: synced.diagramEnvironment,
+      diagramEnvironmentReviewRequired: synced.diagramEnvironmentReviewRequired,
       diagramZones: synced.diagramZones,
       nodes: synced.nodes,
       edges: synced.edges,
@@ -556,44 +663,106 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
   setViewport: (viewport) => set({ viewport }),
 
   selectDiagramZone: (diagramZoneId) =>
-    set({
-      selectedZoneId: diagramZoneId,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+    set((state) => {
+      if (!diagramZoneId) {
+        return buildSelectionSlice([], [], [], []);
+      }
+      const expanded = expandGroupsForSelection(state, [], [diagramZoneId], []);
+      return buildSelectionSlice(expanded.nodeIds, [], expanded.zoneIds, expanded.annotationIds);
     }),
 
   setSelection: (nodeIds, edgeIds) =>
-    set((state) => ({
-      selectedNodeIds: nodeIds,
-      selectedEdgeIds: edgeIds,
-      selectedZoneId: nodeIds.length > 0 || edgeIds.length > 0 ? null : state.selectedZoneId,
-      selectedAnnotationId:
-        nodeIds.length > 0 || edgeIds.length > 0 ? null : state.selectedAnnotationId,
-    })),
+    set((state) => {
+      const hasGraph = nodeIds.length > 0 || edgeIds.length > 0;
+      const nextZones = hasGraph ? [] : state.selectedZoneIds;
+      const nextAnns = hasGraph ? [] : state.selectedAnnotationIds;
+      return buildSelectionSlice(nodeIds, edgeIds, nextZones, nextAnns);
+    }),
+
+  setUnifiedSelection: (selection, options) =>
+    set((state) => {
+      const rawNodes = selection.nodeIds ?? state.selectedNodeIds;
+      const rawEdges = selection.edgeIds ?? state.selectedEdgeIds;
+      const rawZones = selection.zoneIds ?? state.selectedZoneIds;
+      const rawAnns = selection.annotationIds ?? state.selectedAnnotationIds;
+      if (options?.expandGroups) {
+        const expanded = expandGroupsForSelection(state, rawNodes, rawZones, rawAnns);
+        return buildSelectionSlice(
+          expanded.nodeIds,
+          rawEdges,
+          expanded.zoneIds,
+          expanded.annotationIds,
+        );
+      }
+      return buildSelectionSlice(rawNodes, rawEdges, rawZones, rawAnns);
+    }),
 
   selectAnnotation: (annotationId) =>
-    set({
-      selectedAnnotationId: annotationId,
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
+    set((state) => {
+      if (!annotationId) {
+        return buildSelectionSlice([], [], [], []);
+      }
+      const expanded = expandGroupsForSelection(state, [], [], [annotationId]);
+      return buildSelectionSlice(expanded.nodeIds, [], expanded.zoneIds, expanded.annotationIds);
+    }),
+
+  toggleAnnotationSelection: (annotationId, additive) =>
+    set((state) => {
+      if (!additive) {
+        const expanded = expandGroupsForSelection(state, [], [], [annotationId]);
+        return buildSelectionSlice(expanded.nodeIds, [], expanded.zoneIds, expanded.annotationIds);
+      }
+
+      const target = state.annotations.find((a) => a.id === annotationId);
+      const gid = target?.styleData.group_id ?? null;
+      const isAlreadySelected = state.selectedAnnotationIds.includes(annotationId);
+
+      if (isAlreadySelected) {
+        const nextNodes = gid
+          ? state.selectedNodeIds.filter(
+              (id) => state.nodes.find((n) => n.id === id)?.styleData.group_id !== gid,
+            )
+          : state.selectedNodeIds;
+        const nextZones = gid
+          ? state.selectedZoneIds.filter(
+              (id) => state.diagramZones.find((z) => z.id === id)?.visualSettings.group_id !== gid,
+            )
+          : state.selectedZoneIds;
+        const nextAnns = gid
+          ? state.selectedAnnotationIds.filter(
+              (id) => state.annotations.find((a) => a.id === id)?.styleData.group_id !== gid,
+            )
+          : state.selectedAnnotationIds.filter((id) => id !== annotationId);
+        return buildSelectionSlice(nextNodes, state.selectedEdgeIds, nextZones, nextAnns);
+      }
+
+      const expanded = expandGroupsForSelection(
+        state,
+        state.selectedNodeIds,
+        state.selectedZoneIds,
+        [...state.selectedAnnotationIds, annotationId],
+      );
+      return buildSelectionSlice(
+        expanded.nodeIds,
+        state.selectedEdgeIds,
+        expanded.zoneIds,
+        expanded.annotationIds,
+      );
     }),
 
   selectAll: () =>
-    set((state) => ({
-      selectedNodeIds: state.nodes.map((n) => n.id),
-      selectedEdgeIds: state.edges.map((e) => e.id),
-      selectedZoneId: null,
-      selectedAnnotationId: null,
-    })),
+    set((state) =>
+      buildSelectionSlice(
+        state.nodes.map((n) => n.id),
+        state.edges.map((e) => e.id),
+        state.diagramZones.map((z) => z.id),
+        state.annotations.map((a) => a.id),
+      ),
+    ),
 
   clearSelection: () =>
     set({
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [], [], []),
       pendingDeleteConfirmation: null,
     }),
 
@@ -789,10 +958,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       nodes: [...state.nodes, newNode],
       past: pushHistory(state.past, prevSnapshot),
       future: [],
-      selectedZoneId: null,
-      selectedNodeIds: [newNode.id],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([newNode.id], [], [], []),
       isDirty: true,
       saveStatus: 'idle',
     });
@@ -877,10 +1043,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       edges: [...state.edges, newEdge],
       past: pushHistory(state.past, prevSnapshot),
       future: [],
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [newEdge.id],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [newEdge.id], [], []),
       isDirty: true,
       saveStatus: 'idle',
     });
@@ -953,10 +1116,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       annotations: [...state.annotations, newAnnotation],
       past: pushHistory(state.past, prevSnapshot),
       future: [],
-      selectedZoneId: null,
-      selectedAnnotationId: newAnnotation.id,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
+      ...buildSelectionSlice([], [], [], [newAnnotation.id]),
       isDirty: true,
       saveStatus: 'idle',
     });
@@ -992,15 +1152,49 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
     });
   },
 
+  updateAnnotationsGeometryTransient: (updates) => {
+    if (updates.length === 0) return;
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    set((state) => ({
+      annotations: state.annotations.map((ann) => {
+        const u = updateMap.get(ann.id);
+        if (!u) return ann;
+        return {
+          ...ann,
+          ...(u.positionX !== undefined ? { positionX: u.positionX } : {}),
+          ...(u.positionY !== undefined ? { positionY: u.positionY } : {}),
+          ...(u.width !== undefined ? { width: Math.max(8, u.width) } : {}),
+          ...(u.height !== undefined ? { height: Math.max(8, u.height) } : {}),
+        };
+      }),
+    }));
+  },
+
   groupSelectedNodes: () => {
     const state = get();
-    if (state.selectedNodeIds.length < 2) return;
-    const selectedSet = new Set(state.selectedNodeIds);
+    const totalGroupable =
+      state.selectedNodeIds.length +
+      state.selectedZoneIds.length +
+      state.selectedAnnotationIds.length;
+    if (totalGroupable < 2) return;
+
+    const selectedNodeSet = new Set(state.selectedNodeIds);
+    const selectedZoneSet = new Set(state.selectedZoneIds);
+    const selectedAnnSet = new Set(state.selectedAnnotationIds);
     const groupId = createEntityId('grp');
     const prevSnapshot = getCurrentSnapshot(state);
+
     set({
       nodes: state.nodes.map((n) =>
-        selectedSet.has(n.id) ? { ...n, styleData: { ...n.styleData, group_id: groupId } } : n,
+        selectedNodeSet.has(n.id) ? { ...n, styleData: { ...n.styleData, group_id: groupId } } : n,
+      ),
+      diagramZones: state.diagramZones.map((z) =>
+        selectedZoneSet.has(z.id)
+          ? { ...z, visualSettings: { ...z.visualSettings, group_id: groupId } }
+          : z,
+      ),
+      annotations: state.annotations.map((a) =>
+        selectedAnnSet.has(a.id) ? { ...a, styleData: { ...a.styleData, group_id: groupId } } : a,
       ),
       past: pushHistory(state.past, prevSnapshot),
       future: [],
@@ -1011,12 +1205,27 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
 
   ungroupSelectedNodes: () => {
     const state = get();
-    if (state.selectedNodeIds.length === 0) return;
-    const selectedSet = new Set(state.selectedNodeIds);
+    const selectedNodeSet = new Set(state.selectedNodeIds);
+    const selectedZoneSet = new Set(state.selectedZoneIds);
+    const selectedAnnSet = new Set(state.selectedAnnotationIds);
+    if (selectedNodeSet.size === 0 && selectedZoneSet.size === 0 && selectedAnnSet.size === 0) {
+      return;
+    }
+
     const targetGroupIds = new Set<string>();
     for (const n of state.nodes) {
-      if (selectedSet.has(n.id) && n.styleData.group_id) {
+      if (selectedNodeSet.has(n.id) && n.styleData.group_id) {
         targetGroupIds.add(n.styleData.group_id);
+      }
+    }
+    for (const z of state.diagramZones) {
+      if (selectedZoneSet.has(z.id) && z.visualSettings.group_id) {
+        targetGroupIds.add(z.visualSettings.group_id);
+      }
+    }
+    for (const a of state.annotations) {
+      if (selectedAnnSet.has(a.id) && a.styleData.group_id) {
+        targetGroupIds.add(a.styleData.group_id);
       }
     }
     if (targetGroupIds.size === 0) return;
@@ -1028,6 +1237,16 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
           ? { ...n, styleData: { ...n.styleData, group_id: null } }
           : n,
       ),
+      diagramZones: state.diagramZones.map((z) =>
+        z.visualSettings.group_id && targetGroupIds.has(z.visualSettings.group_id)
+          ? { ...z, visualSettings: { ...z.visualSettings, group_id: null } }
+          : z,
+      ),
+      annotations: state.annotations.map((a) =>
+        a.styleData.group_id && targetGroupIds.has(a.styleData.group_id)
+          ? { ...a, styleData: { ...a.styleData, group_id: null } }
+          : a,
+      ),
       past: pushHistory(state.past, prevSnapshot),
       future: [],
       isDirty: true,
@@ -1035,28 +1254,161 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
     });
   },
 
+  copySelection: () => {
+    const state = get();
+    if (state.selectedNodeIds.length === 0 && state.selectedAnnotationIds.length === 0) return;
+
+    const selectedNodeSet = new Set(state.selectedNodeIds);
+    const selectedAnnSet = new Set(state.selectedAnnotationIds);
+
+    const copiedNodes = state.nodes
+      .filter((n) => selectedNodeSet.has(n.id))
+      .map((n) => ({ ...n, styleData: { ...n.styleData } }));
+
+    const copiedEdges = state.edges
+      .filter((e) => selectedNodeSet.has(e.sourceNodeId) && selectedNodeSet.has(e.targetNodeId))
+      .map((e) => ({ ...e, styleData: { ...e.styleData } }));
+
+    const copiedAnnotations = state.annotations
+      .filter((a) => selectedAnnSet.has(a.id))
+      .map((a) => ({ ...a, styleData: { ...a.styleData } }));
+
+    if (copiedNodes.length === 0 && copiedAnnotations.length === 0) return;
+
+    set({
+      clipboard: {
+        nodes: copiedNodes,
+        edges: copiedEdges,
+        annotations: copiedAnnotations,
+        pasteCount: 0,
+      },
+    });
+  },
+
+  pasteClipboard: () => {
+    const state = get();
+    const clip = state.clipboard;
+    if (!clip || (clip.nodes.length === 0 && clip.annotations.length === 0)) return;
+
+    const nextPasteCount = clip.pasteCount + 1;
+    const offset = 28 * nextPasteCount;
+    const prevSnapshot = getCurrentSnapshot(state);
+
+    // Remap group_ids for pasted multi-item groups so pasted copies form independent groups
+    const totalPastedGroupables = clip.nodes.length + clip.annotations.length;
+    const groupIdMap = new Map<string, string>();
+    const mapGroupId = (oldGroupId: string | null | undefined): string | null => {
+      if (!oldGroupId || totalPastedGroupables < 2) return null;
+      let mapped = groupIdMap.get(oldGroupId);
+      if (!mapped) {
+        mapped = createEntityId('grp');
+        groupIdMap.set(oldGroupId, mapped);
+      }
+      return mapped;
+    };
+
+    const nodeIdMap = new Map<string, string>();
+    const pastedNodes: TopologyNode[] = [];
+    for (const node of clip.nodes) {
+      const newId = createEntityId('node');
+      nodeIdMap.set(node.id, newId);
+      pastedNodes.push({
+        ...node,
+        id: newId,
+        componentId: null,
+        diagramZoneId: null,
+        customLabel: null,
+        linkedComponent: null,
+        label: `${node.linkedComponent?.name ?? node.label} (Copy)`,
+        positionX: snapValue(node.positionX + offset, state.snapToGrid),
+        positionY: snapValue(node.positionY + offset, state.snapToGrid),
+        styleData: {
+          ...node.styleData,
+          group_id: mapGroupId(node.styleData.group_id),
+        },
+      });
+    }
+
+    const pastedEdges: TopologyEdge[] = [];
+    for (const edge of clip.edges) {
+      const mappedSource = nodeIdMap.get(edge.sourceNodeId);
+      const mappedTarget = nodeIdMap.get(edge.targetNodeId);
+      if (mappedSource && mappedTarget) {
+        pastedEdges.push({
+          ...edge,
+          id: createEntityId('edge'),
+          connectionId: null,
+          linkedConnection: null,
+          sourceNodeId: mappedSource,
+          targetNodeId: mappedTarget,
+          styleData: { ...edge.styleData },
+        });
+      }
+    }
+
+    let maxZ = state.annotations.reduce((acc, a) => Math.max(acc, a.zIndex), 0);
+    const pastedAnnotations: TopologyAnnotation[] = [];
+    for (const ann of clip.annotations) {
+      maxZ += 1;
+      pastedAnnotations.push({
+        ...ann,
+        id: createEntityId('ann'),
+        positionX: snapValue(ann.positionX + offset, state.snapToGrid),
+        positionY: snapValue(ann.positionY + offset, state.snapToGrid),
+        styleData: {
+          ...ann.styleData,
+          group_id: mapGroupId(ann.styleData.group_id),
+        },
+        zIndex: maxZ,
+      });
+    }
+
+    set({
+      nodes: [...state.nodes, ...pastedNodes],
+      edges: [...state.edges, ...pastedEdges],
+      annotations: [...state.annotations, ...pastedAnnotations],
+      clipboard: { ...clip, pasteCount: nextPasteCount },
+      past: pushHistory(state.past, prevSnapshot),
+      future: [],
+      ...buildSelectionSlice(
+        pastedNodes.map((n) => n.id),
+        pastedEdges.map((e) => e.id),
+        [],
+        pastedAnnotations.map((a) => a.id),
+      ),
+      isDirty: true,
+      saveStatus: 'idle',
+    });
+  },
+
   duplicateSelection: () => {
     const state = get();
-    if (state.selectedNodeIds.length === 0 && !state.selectedAnnotationId) return;
+    if (state.selectedNodeIds.length === 0 && state.selectedAnnotationIds.length === 0) return;
 
     const prevSnapshot = getCurrentSnapshot(state);
 
-    if (state.selectedAnnotationId) {
-      const source = state.annotations.find((a) => a.id === state.selectedAnnotationId);
-      if (!source) return;
-      const copy: TopologyAnnotation = {
-        ...source,
-        id: createEntityId('ann'),
-        positionX: source.positionX + 24,
-        positionY: source.positionY + 24,
-        styleData: { ...source.styleData },
-        zIndex: source.zIndex + 1,
-      };
+    if (state.selectedAnnotationIds.length > 0 && state.selectedNodeIds.length === 0) {
+      const selectedAnnSet = new Set(state.selectedAnnotationIds);
+      const copies: TopologyAnnotation[] = [];
+      let maxZ = state.annotations.reduce((acc, a) => Math.max(acc, a.zIndex), 0);
+      for (const source of state.annotations) {
+        if (!selectedAnnSet.has(source.id)) continue;
+        maxZ += 1;
+        copies.push({
+          ...source,
+          id: createEntityId('ann'),
+          positionX: source.positionX + 24,
+          positionY: source.positionY + 24,
+          styleData: { ...source.styleData, group_id: null },
+          zIndex: maxZ,
+        });
+      }
+      if (copies.length === 0) return;
       set({
-        annotations: [...state.annotations, copy],
+        annotations: [...state.annotations, ...copies],
         past: pushHistory(state.past, prevSnapshot),
         future: [],
-        selectedAnnotationId: copy.id,
+        ...buildSelectionSlice([], [], [], copies.map((c) => c.id)),
         isDirty: true,
         saveStatus: 'idle',
       });
@@ -1165,12 +1517,13 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
     const state = get();
     const hasNodes = state.selectedNodeIds.length > 0;
     const hasEdges = state.selectedEdgeIds.length > 0;
-    const hasAnnotation = state.selectedAnnotationId !== null;
-    if (!hasNodes && !hasEdges && !hasAnnotation) return;
+    const hasAnnotations = state.selectedAnnotationIds.length > 0;
+    if (!hasNodes && !hasEdges && !hasAnnotations) return;
 
     const prevSnapshot = getCurrentSnapshot(state);
     const nodeSet = new Set(state.selectedNodeIds);
     const edgeSet = new Set(state.selectedEdgeIds);
+    const annSet = new Set(state.selectedAnnotationIds);
 
     set({
       nodes: hasNodes ? state.nodes.filter((n) => !nodeSet.has(n.id)) : state.nodes,
@@ -1183,14 +1536,12 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
                 !nodeSet.has(e.targetNodeId),
             )
           : state.edges,
-      annotations: hasAnnotation
-        ? state.annotations.filter((a) => a.id !== state.selectedAnnotationId)
+      annotations: hasAnnotations
+        ? state.annotations.filter((a) => !annSet.has(a.id))
         : state.annotations,
       past: pushHistory(state.past, prevSnapshot),
       future: [],
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [], [], []),
       pendingDeleteConfirmation: null,
       isDirty: true,
       saveStatus: 'idle',
@@ -1215,10 +1566,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       annotations: restored.annotations,
       past: state.past.slice(0, -1),
       future: [current, ...state.future].slice(0, MAX_HISTORY_ENTRIES),
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [], [], []),
       pendingDeleteConfirmation: null,
       isDirty: true,
       saveStatus: 'idle',
@@ -1243,10 +1591,7 @@ export const useTopologyStore = create<TopologyStoreState>((set, get) => ({
       annotations: restored.annotations,
       past: pushHistory(state.past, current),
       future: state.future.slice(1),
-      selectedZoneId: null,
-      selectedNodeIds: [],
-      selectedEdgeIds: [],
-      selectedAnnotationId: null,
+      ...buildSelectionSlice([], [], [], []),
       pendingDeleteConfirmation: null,
       isDirty: true,
       saveStatus: 'idle',

@@ -7,10 +7,12 @@ import {
   listConnections,
   type SaveConnectionPayload,
 } from '@/modules/connections/services/connectionsApi';
+import type { EnvironmentType } from '@/modules/inventory/types';
 
 interface AddConnectionModalProps {
   isOpen: boolean;
   mode: 'add-to-canvas' | 'link-existing-edge' | 'create-from-edge';
+  diagramEnvironment?: EnvironmentType;
   diagramComponentIds: string[];
   lockedEndpoints?: { sourceComponentId: string; destinationComponentId: string } | null;
   isBusy?: boolean;
@@ -22,6 +24,7 @@ interface AddConnectionModalProps {
 export function AddConnectionModal({
   isOpen,
   mode,
+  diagramEnvironment,
   diagramComponentIds,
   lockedEndpoints = null,
   isBusy = false,
@@ -32,6 +35,8 @@ export function AddConnectionModal({
   const [search, setSearch] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(mode === 'create-from-edge');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const envFilter =
+    diagramEnvironment && diagramEnvironment !== 'unspecified' ? diagramEnvironment : undefined;
 
   useEffect(() => {
     if (isOpen) {
@@ -41,10 +46,11 @@ export function AddConnectionModal({
   }, [isOpen, mode]);
 
   const connectionsQuery = useQuery({
-    queryKey: ['connections', 'picker', search, lockedEndpoints],
+    queryKey: ['connections', 'picker', search, lockedEndpoints, envFilter],
     queryFn: () =>
       listConnections({
         search,
+        environment: envFilter,
         status: 'active',
         source_component_id: lockedEndpoints?.sourceComponentId,
         destination_component_id: lockedEndpoints?.destinationComponentId,

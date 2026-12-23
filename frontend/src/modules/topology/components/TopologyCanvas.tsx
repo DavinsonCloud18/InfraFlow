@@ -60,6 +60,7 @@ interface TopologyCanvasProps {
 export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasProps) {
   const reactFlow = useReactFlow();
   const [spacePressed, setSpacePressed] = useState(false);
+  const shiftPressedRef = useRef(false);
   const lastLoadedDiagramId = useRef<string | null>(null);
   const theme = usePreferencesStore((s) => s.theme);
   const isNightMode = isDarkThemeActive(theme);
@@ -71,7 +72,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const viewport = useTopologyStore((s) => s.viewport);
   const activeTool = useTopologyStore((s) => s.activeTool);
   const activeNodeType = useTopologyStore((s) => s.activeNodeType);
-  const selectedZoneId = useTopologyStore((s) => s.selectedZoneId);
+  const selectedZoneIds = useTopologyStore((s) => s.selectedZoneIds);
   const selectedNodeIds = useTopologyStore((s) => s.selectedNodeIds);
   const selectedEdgeIds = useTopologyStore((s) => s.selectedEdgeIds);
   const showGrid = useTopologyStore((s) => s.showGrid);
@@ -85,8 +86,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const searchQuery = useTopologyStore((s) => s.searchQuery);
 
   const setViewport = useTopologyStore((s) => s.setViewport);
-  const selectDiagramZone = useTopologyStore((s) => s.selectDiagramZone);
-  const setSelection = useTopologyStore((s) => s.setSelection);
+  const setUnifiedSelection = useTopologyStore((s) => s.setUnifiedSelection);
   const clearSelection = useTopologyStore((s) => s.clearSelection);
   const setSelectionClearedNotice = useTopologyStore((s) => s.setSelectionClearedNotice);
   const addNode = useTopologyStore((s) => s.addNode);
@@ -98,6 +98,9 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const updateNodesGeometryTransient = useTopologyStore((s) => s.updateNodesGeometryTransient);
   const updateDiagramZonesGeometryTransient = useTopologyStore(
     (s) => s.updateDiagramZonesGeometryTransient,
+  );
+  const updateAnnotationsGeometryTransient = useTopologyStore(
+    (s) => s.updateAnnotationsGeometryTransient,
   );
 
   useEffect(() => {
@@ -115,24 +118,37 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Shift') {
+        shiftPressedRef.current = true;
+      }
       if (event.code === 'Space' && !isEditable(event.target)) {
         event.preventDefault();
         setSpacePressed(true);
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Shift') {
+        shiftPressedRef.current = false;
+      }
       if (event.code === 'Space') {
         setSpacePressed(false);
       }
     };
+    const onBlur = () => {
+      shiftPressedRef.current = false;
+      setSpacePressed(false);
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, []);
 
+  const selectedZoneSet = useMemo(() => new Set(selectedZoneIds), [selectedZoneIds]);
   const selectedNodeSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const selectedEdgeSet = useMemo(() => new Set(selectedEdgeIds), [selectedEdgeIds]);
 
@@ -160,31 +176,27 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
 
   // Preserve selection if visible; clear with explanation if hidden by active mode/filters (Phase 6 Section 4.2)
   useEffect(() => {
-    if (selectedZoneId && !visibility.visibleZoneIds.has(selectedZoneId)) {
-      selectDiagramZone(null);
-      setSelectionClearedNotice(
-        'Selection cleared because the selected zone is hidden by the active mode filters.',
-      );
-      return;
-    }
+    const hiddenZones = selectedZoneIds.filter((id) => !visibility.visibleZoneIds.has(id));
     const hiddenNodes = selectedNodeIds.filter((id) => !visibility.visibleNodeIds.has(id));
     const hiddenEdges = selectedEdgeIds.filter((id) => !visibility.visibleEdgeIds.has(id));
-    if (hiddenNodes.length > 0 || hiddenEdges.length > 0) {
-      setSelection(
-        selectedNodeIds.filter((id) => visibility.visibleNodeIds.has(id)),
-        selectedEdgeIds.filter((id) => visibility.visibleEdgeIds.has(id)),
-      );
+    if (hiddenZones.length > 0 || hiddenNodes.length > 0 || hiddenEdges.length > 0) {
+      setUnifiedSelection({
+        zoneIds: selectedZoneIds.filter((id) => visibility.visibleZoneIds.has(id)),
+        nodeIds: selectedNodeIds.filter((id) => visibility.visibleNodeIds.has(id)),
+        edgeIds: selectedEdgeIds.filter((id) => visibility.visibleEdgeIds.has(id)),
+      });
       setSelectionClearedNotice(
-        'Selection updated because one or more selected items are hidden by active filters.',
+        hiddenZones.length > 0 && hiddenNodes.length === 0 && hiddenEdges.length === 0
+          ? 'Selection cleared because the selected zone is hidden by the active mode filters.'
+          : 'Selection updated because one or more selected items are hidden by active filters.',
       );
     }
   }, [
-    selectedZoneId,
+    selectedZoneIds,
     selectedNodeIds,
     selectedEdgeIds,
     visibility,
-    selectDiagramZone,
-    setSelection,
+    setUnifiedSelection,
     setSelectionClearedNotice,
   ]);
 
@@ -200,7 +212,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
         height: dz.height,
         style: { width: dz.width, height: dz.height },
         zIndex: -10,
-        selected: selectedZoneId === dz.id,
+        selected: selectedZoneSet.has(dz.id),
         data: {
           diagramZoneId: dz.id,
           zoneId: dz.zoneId,
@@ -232,7 +244,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
       }));
 
     return [...zoneFlowNodes, ...componentFlowNodes];
-  }, [diagramZones, selectedZoneId, nodes, selectedNodeSet, visibility]);
+  }, [diagramZones, selectedZoneSet, nodes, selectedNodeSet, visibility]);
 
   const flowEdges: TopologyFlowEdge[] = useMemo(() => {
     const visibleEdges = edges.filter((e) => visibility.visibleEdgeIds.has(e.id));
@@ -310,6 +322,7 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
 
   const handleNodesChange = useCallback(
     (changes: NodeChange<AnyFlowNode>[]) => {
+      const storeState = useTopologyStore.getState();
       const nodeGeoUpdates: {
         id: string;
         positionX?: number;
@@ -325,9 +338,11 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
         height?: number;
       }[] = [];
 
-      let nodeSelectionChanged = false;
-      let nextZoneSelection: string | null | undefined = undefined;
-      const nextSelectedNodes = new Set(useTopologyStore.getState().selectedNodeIds);
+      let selectionChanged = false;
+      let anyNewlySelected = false;
+      const nextSelectedNodes = new Set(storeState.selectedNodeIds);
+      const nextSelectedZones = new Set(storeState.selectedZoneIds);
+      let dragDelta: { dx: number; dy: number } | null = null;
 
       for (const change of changes) {
         const isZone = change.type !== 'add' && change.id.startsWith(ZONE_NODE_PREFIX);
@@ -335,10 +350,21 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
           change.type !== 'add' && isZone ? change.id.slice(ZONE_NODE_PREFIX.length) : null;
 
         if (change.type === 'position' && change.position) {
+          const nextX = Math.round(change.position.x * 100) / 100;
+          const nextY = Math.round(change.position.y * 100) / 100;
+          if (!dragDelta) {
+            if (isZone && rawId) {
+              const prev = storeState.diagramZones.find((z) => z.id === rawId);
+              if (prev) dragDelta = { dx: nextX - prev.positionX, dy: nextY - prev.positionY };
+            } else {
+              const prev = storeState.nodes.find((n) => n.id === change.id);
+              if (prev) dragDelta = { dx: nextX - prev.positionX, dy: nextY - prev.positionY };
+            }
+          }
           const item = {
             id: rawId ?? change.id,
-            positionX: Math.round(change.position.x * 100) / 100,
-            positionY: Math.round(change.position.y * 100) / 100,
+            positionX: nextX,
+            positionY: nextY,
           };
           if (isZone) zoneGeoUpdates.push(item);
           else nodeGeoUpdates.push(item);
@@ -351,27 +377,18 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
           if (isZone) zoneGeoUpdates.push(item);
           else nodeGeoUpdates.push(item);
         } else if (change.type === 'select') {
+          selectionChanged = true;
           if (isZone && rawId) {
             if (change.selected) {
-              nextZoneSelection = rawId;
-            } else if (useTopologyStore.getState().selectedZoneId === rawId) {
-              nextZoneSelection = null;
+              nextSelectedZones.add(rawId);
+              anyNewlySelected = true;
+            } else {
+              nextSelectedZones.delete(rawId);
             }
           } else {
-            nodeSelectionChanged = true;
             if (change.selected) {
               nextSelectedNodes.add(change.id);
-              // Expand selection to include all sibling nodes in the same visual group
-              const allNodes = useTopologyStore.getState().nodes;
-              const clickedNode = allNodes.find((n) => n.id === change.id);
-              const gid = clickedNode?.styleData.group_id;
-              if (gid) {
-                for (const sibling of allNodes) {
-                  if (sibling.styleData.group_id === gid) {
-                    nextSelectedNodes.add(sibling.id);
-                  }
-                }
-              }
+              anyNewlySelected = true;
             } else {
               nextSelectedNodes.delete(change.id);
             }
@@ -385,15 +402,41 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
       if (nodeGeoUpdates.length > 0) {
         updateNodesGeometryTransient(nodeGeoUpdates);
       }
-      if (nodeSelectionChanged) {
-        setSelection(Array.from(nextSelectedNodes), useTopologyStore.getState().selectedEdgeIds);
-      } else if (nextZoneSelection !== undefined) {
-        selectDiagramZone(nextZoneSelection);
+      // Keep any selected/grouped SVG annotations moving in lockstep when dragging a node or zone
+      if (
+        dragDelta &&
+        (dragDelta.dx !== 0 || dragDelta.dy !== 0) &&
+        storeState.selectedAnnotationIds.length > 0
+      ) {
+        const selectedAnnSet = new Set(storeState.selectedAnnotationIds);
+        const annUpdates = storeState.annotations
+          .filter((a) => selectedAnnSet.has(a.id))
+          .map((a) => ({
+            id: a.id,
+            positionX: Math.round((a.positionX + dragDelta!.dx) * 100) / 100,
+            positionY: Math.round((a.positionY + dragDelta!.dy) * 100) / 100,
+          }));
+        if (annUpdates.length > 0) {
+          updateAnnotationsGeometryTransient(annUpdates);
+        }
+      }
+
+      if (selectionChanged) {
+        const keepAnnotations = shiftPressedRef.current ? storeState.selectedAnnotationIds : [];
+        setUnifiedSelection(
+          {
+            nodeIds: Array.from(nextSelectedNodes),
+            zoneIds: Array.from(nextSelectedZones),
+            edgeIds: storeState.selectedEdgeIds,
+            annotationIds: keepAnnotations,
+          },
+          { expandGroups: anyNewlySelected },
+        );
       }
     },
     [
-      selectDiagramZone,
-      setSelection,
+      setUnifiedSelection,
+      updateAnnotationsGeometryTransient,
       updateDiagramZonesGeometryTransient,
       updateNodesGeometryTransient,
     ],
@@ -402,7 +445,8 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
   const handleEdgesChange = useCallback(
     (changes: EdgeChange<TopologyFlowEdge>[]) => {
       let selectionChanged = false;
-      const nextSelectedEdges = new Set(useTopologyStore.getState().selectedEdgeIds);
+      const storeState = useTopologyStore.getState();
+      const nextSelectedEdges = new Set(storeState.selectedEdgeIds);
 
       for (const change of changes) {
         if (change.type === 'select') {
@@ -413,10 +457,15 @@ export function TopologyCanvas({ connectionTestingSummaries }: TopologyCanvasPro
       }
 
       if (selectionChanged) {
-        setSelection(useTopologyStore.getState().selectedNodeIds, Array.from(nextSelectedEdges));
+        setUnifiedSelection({
+          nodeIds: storeState.selectedNodeIds,
+          zoneIds: storeState.selectedZoneIds,
+          edgeIds: Array.from(nextSelectedEdges),
+          annotationIds: shiftPressedRef.current ? storeState.selectedAnnotationIds : [],
+        });
       }
     },
-    [setSelection],
+    [setUnifiedSelection],
   );
 
   const handleConnect = useCallback(

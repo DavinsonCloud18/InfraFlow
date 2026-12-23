@@ -133,7 +133,7 @@ def test_dashboard_overview_counts_distributions_testing_rules_and_attention_ite
     # 4. Create an empty Diagram (triggers diagram_without_components attention item)
     diag = client.post(
         "/api/v1/diagrams",
-        json={"name": "Empty Overview Diagram", "description": "Initial draft"},
+        json={"name": "Empty Overview Diagram", "description": "Initial draft", "environment": "production"},
     ).json()
 
     # 5. Fetch authoritative Dashboard Overview
@@ -222,7 +222,7 @@ def test_global_search_across_entities_and_archived_handling(client: TestClient)
             "ports": [{"protocol": "tcp", "port": 5432}],
         },
     )
-    client.post("/api/v1/diagrams", json={"name": "Payment Architecture"})
+    client.post("/api/v1/diagrams", json={"name": "Payment Architecture", "environment": "production"})
 
     # Archive c2 to test include_archived toggle
     client.post(f"/api/v1/components/{c2['id']}/archive")

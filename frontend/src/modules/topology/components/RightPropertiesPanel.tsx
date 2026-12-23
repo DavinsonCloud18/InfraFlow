@@ -71,9 +71,11 @@ export function RightPropertiesPanel({
   const edges = useTopologyStore((s) => s.edges);
   const annotations = useTopologyStore((s) => s.annotations);
   const selectedZoneId = useTopologyStore((s) => s.selectedZoneId);
+  const selectedZoneIds = useTopologyStore((s) => s.selectedZoneIds);
   const selectedNodeIds = useTopologyStore((s) => s.selectedNodeIds);
   const selectedEdgeIds = useTopologyStore((s) => s.selectedEdgeIds);
   const selectedAnnotationId = useTopologyStore((s) => s.selectedAnnotationId);
+  const selectedAnnotationIds = useTopologyStore((s) => s.selectedAnnotationIds);
   const visualizationMode = useTopologyStore((s) => s.visualizationMode);
 
   const beginInteraction = useTopologyStore((s) => s.beginInteraction);
@@ -134,21 +136,34 @@ export function RightPropertiesPanel({
     },
   });
 
-  const totalGraphSelected = selectedNodeIds.length + selectedEdgeIds.length;
-  const selectedZone = selectedZoneId
-    ? diagramZones.find((z) => z.id === selectedZoneId) ?? null
-    : null;
+  const totalSelected =
+    selectedNodeIds.length +
+    selectedEdgeIds.length +
+    selectedZoneIds.length +
+    selectedAnnotationIds.length;
+  const totalGroupableSelected =
+    selectedNodeIds.length + selectedZoneIds.length + selectedAnnotationIds.length;
+  const hasGroupedSelection =
+    nodes.some((n) => selectedNodeIds.includes(n.id) && Boolean(n.styleData.group_id)) ||
+    diagramZones.some((z) => selectedZoneIds.includes(z.id) && Boolean(z.visualSettings.group_id)) ||
+    annotations.some((a) => selectedAnnotationIds.includes(a.id) && Boolean(a.styleData.group_id));
+
+  const selectedZone =
+    totalSelected === 1 && selectedZoneId
+      ? diagramZones.find((z) => z.id === selectedZoneId) ?? null
+      : null;
   const singleNode =
-    selectedNodeIds.length === 1 && selectedEdgeIds.length === 0
+    totalSelected === 1 && selectedNodeIds.length === 1
       ? nodes.find((n) => n.id === selectedNodeIds[0]) ?? null
       : null;
   const singleEdge =
-    selectedEdgeIds.length === 1 && selectedNodeIds.length === 0
+    totalSelected === 1 && selectedEdgeIds.length === 1
       ? edges.find((e) => e.id === selectedEdgeIds[0]) ?? null
       : null;
-  const selectedAnnotation = selectedAnnotationId
-    ? annotations.find((a) => a.id === selectedAnnotationId) ?? null
-    : null;
+  const selectedAnnotation =
+    totalSelected === 1 && selectedAnnotationId
+      ? annotations.find((a) => a.id === selectedAnnotationId) ?? null
+      : null;
 
   return (
     <aside
@@ -1601,34 +1616,43 @@ export function RightPropertiesPanel({
             </button>
           </div>
         </div>
-      ) : totalGraphSelected > 1 ? (
+      ) : totalSelected > 1 ? (
         /* Case 4: Multiple Elements Selected */
         <div className="mt-3 space-y-3" data-testid="multi-selection-panel">
           <div className="rounded-md bg-muted px-3 py-2 text-xs text-foreground">
-            <p className="font-semibold">{totalGraphSelected} elements selected</p>
+            <p className="font-semibold">{totalSelected} elements selected</p>
             <p className="mt-0.5 text-muted-foreground">
-              {selectedNodeIds.length} node(s), {selectedEdgeIds.length} edge(s)
+              {[
+                selectedZoneIds.length > 0 ? `${selectedZoneIds.length} zone(s)` : null,
+                selectedNodeIds.length > 0 ? `${selectedNodeIds.length} node(s)` : null,
+                selectedAnnotationIds.length > 0
+                  ? `${selectedAnnotationIds.length} annotation(s)`
+                  : null,
+                selectedEdgeIds.length > 0 ? `${selectedEdgeIds.length} edge(s)` : null,
+              ]
+                .filter(Boolean)
+                .join(', ')}
             </p>
           </div>
-          {selectedNodeIds.length >= 2 ? (
+          {totalGroupableSelected >= 2 || hasGroupedSelection ? (
             <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={groupSelectedNodes}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                title="Group selected nodes so dragging any member moves the whole group (Ctrl+G)"
-              >
-                <Group className="h-3.5 w-3.5" aria-hidden="true" />
-                Group
-              </button>
-              {nodes.some(
-                (n) => selectedNodeIds.includes(n.id) && Boolean(n.styleData.group_id),
-              ) ? (
+              {totalGroupableSelected >= 2 ? (
+                <button
+                  type="button"
+                  onClick={groupSelectedNodes}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                  title="Group selected zones, nodes, and annotations so dragging any member moves the whole group (Ctrl+G)"
+                >
+                  <Group className="h-3.5 w-3.5" aria-hidden="true" />
+                  Group
+                </button>
+              ) : null}
+              {hasGroupedSelection ? (
                 <button
                   type="button"
                   onClick={ungroupSelectedNodes}
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
-                  title="Ungroup selected nodes (Ctrl+Shift+G)"
+                  title="Ungroup selected elements (Ctrl+Shift+G)"
                 >
                   <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
                   Ungroup
@@ -1637,7 +1661,7 @@ export function RightPropertiesPanel({
             </div>
           ) : null}
           <div className="flex gap-2">
-            {selectedNodeIds.length > 0 ? (
+            {selectedNodeIds.length > 0 || selectedAnnotationIds.length > 0 ? (
               <button
                 type="button"
                 onClick={duplicateSelection}
@@ -1647,14 +1671,18 @@ export function RightPropertiesPanel({
                 Duplicate
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={requestDeleteSelection}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete All
-            </button>
+            {selectedNodeIds.length > 0 ||
+            selectedEdgeIds.length > 0 ||
+            selectedAnnotationIds.length > 0 ? (
+              <button
+                type="button"
+                onClick={requestDeleteSelection}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Delete All
+              </button>
+            ) : null}
           </div>
         </div>
       ) : (
@@ -1683,9 +1711,10 @@ export function RightPropertiesPanel({
             <ul className="mt-2 space-y-1 text-[11px]">
               <li><kbd className="rounded bg-muted px-1">Ctrl+S</kbd> Save diagram</li>
               <li><kbd className="rounded bg-muted px-1">Ctrl+Z</kbd> / <kbd className="rounded bg-muted px-1">Ctrl+Shift+Z</kbd> Undo / Redo</li>
+              <li><kbd className="rounded bg-muted px-1">Ctrl+C</kbd> / <kbd className="rounded bg-muted px-1">Ctrl+V</kbd> Copy / Paste</li>
               <li><kbd className="rounded bg-muted px-1">Ctrl+D</kbd> Duplicate selection</li>
               <li><kbd className="rounded bg-muted px-1">Ctrl+G</kbd> / <kbd className="rounded bg-muted px-1">Ctrl+Shift+G</kbd> Group / Ungroup</li>
-              <li><kbd className="rounded bg-muted px-1">Shift+Drag</kbd> Box select</li>
+              <li><kbd className="rounded bg-muted px-1">Shift+Click / Drag</kbd> Multi-select</li>
               <li><kbd className="rounded bg-muted px-1">Del</kbd> Delete selection</li>
               <li><kbd className="rounded bg-muted px-1">Drag / Scroll</kbd> Pan canvas</li>
             </ul>

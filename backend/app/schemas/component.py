@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 ComponentType = Literal[
+    "physical_machine",
+    "virtual_machine",
     "application_server",
     "web_server",
     "database_server",
@@ -72,6 +74,7 @@ class IPAddressCreateInput(BaseModel):
     address: str = Field(min_length=2, max_length=45)
     label: str | None = Field(default=None, max_length=100)
     is_primary: bool = False
+    environment_assignment_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("address")
     @classmethod
@@ -250,6 +253,7 @@ class IPAddressResponse(BaseModel):
 
     id: str
     component_id: str
+    environment_assignment_id: str | None = None
     address: str
     address_type: IPAddressType
     label: str | None
@@ -286,6 +290,9 @@ class ComponentLinkSummary(BaseModel):
     status: ComponentStatus
     primary_ip: str | None
     ip_addresses: list[IPAddressResponse]
+    assigned_environments: list[EnvironmentType] = Field(default_factory=list)
+    hosted_on_name: str | None = None
+    shared_infrastructure: bool = False
 
 
 class ComponentSummaryResponse(BaseModel):
@@ -303,6 +310,9 @@ class ComponentSummaryResponse(BaseModel):
     primary_ip: str | None
     ip_count: int
     diagram_count: int
+    assigned_environments: list[EnvironmentType] = Field(default_factory=list)
+    hosted_on_name: str | None = None
+    shared_infrastructure: bool = False
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
@@ -443,3 +453,24 @@ class SmartAddComponentsRequest(BaseModel):
 class SmartAddComponentsResponse(BaseModel):
     created_count: int
     items: list[ComponentSummaryResponse]
+
+
+class IPConflictCheckRequest(BaseModel):
+    """Soft-warning check for IP addresses already used by active components in an environment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    environment: EnvironmentType = "unspecified"
+    addresses: list[str] = Field(default_factory=list, max_length=100)
+    exclude_component_id: str | None = Field(default=None, max_length=64)
+
+
+class IPConflictItem(BaseModel):
+    address: str
+    component_id: str
+    component_name: str
+    component_type: ComponentType
+
+
+class IPConflictCheckResponse(BaseModel):
+    conflicts: list[IPConflictItem]

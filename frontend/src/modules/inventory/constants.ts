@@ -7,6 +7,16 @@ export interface ComponentTypeMeta {
 }
 
 export const COMPONENT_TYPES: Record<ComponentType, ComponentTypeMeta> = {
+  physical_machine: {
+    value: 'physical_machine',
+    label: 'Physical Machine',
+    accentColor: '#0f172a',
+  },
+  virtual_machine: {
+    value: 'virtual_machine',
+    label: 'Virtual Machine',
+    accentColor: '#4f46e5',
+  },
   application_server: {
     value: 'application_server',
     label: 'Application Server',

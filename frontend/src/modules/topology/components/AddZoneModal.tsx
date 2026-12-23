@@ -2,11 +2,13 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, X } from 'lucide-react';
 import { getEnvironmentDisplay } from '@/modules/inventory/constants';
+import type { EnvironmentType } from '@/modules/inventory/types';
 import { getZoneDefaultColor, getZoneTypeLabel } from '@/modules/zones/constants';
 import { listZones } from '@/modules/zones/services/zonesApi';
 
 interface AddZoneModalProps {
   isOpen: boolean;
+  diagramEnvironment?: EnvironmentType;
   existingZoneIdsInDiagram: string[];
   isBusy?: boolean;
   onClose: () => void;
@@ -15,6 +17,7 @@ interface AddZoneModalProps {
 
 export function AddZoneModal({
   isOpen,
+  diagramEnvironment,
   existingZoneIdsInDiagram,
   isBusy = false,
   onClose,
@@ -22,10 +25,13 @@ export function AddZoneModal({
 }: AddZoneModalProps) {
   const [search, setSearch] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const envFilter =
+    diagramEnvironment && diagramEnvironment !== 'unspecified' ? diagramEnvironment : undefined;
 
   const zonesQuery = useQuery({
-    queryKey: ['zones', 'picker', search],
-    queryFn: () => listZones({ search, status: 'active', page: 1, page_size: 50 }),
+    queryKey: ['zones', 'picker', search, envFilter],
+    queryFn: () =>
+      listZones({ search, environment: envFilter, status: 'active', page: 1, page_size: 50 }),
     enabled: isOpen,
   });
 

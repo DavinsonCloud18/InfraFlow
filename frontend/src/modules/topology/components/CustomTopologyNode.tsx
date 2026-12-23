@@ -275,6 +275,35 @@ export const CustomTopologyNode = memo(function CustomTopologyNode({
               ) : null}
             </div>
           ) : null}
+          {linked && (linked.hosted_on_name || linked.shared_infrastructure) ? (
+            <div
+              title={
+                linked.shared_infrastructure
+                  ? `Hosted on ${linked.hosted_on_name ?? 'shared machine'} (Shared infrastructure)`
+                  : `Hosted on ${linked.hosted_on_name}`
+              }
+              className={cn(
+                'mt-0.5 flex items-center gap-1 truncate text-[9px]',
+                isDarkSurface ? 'text-indigo-300' : 'text-indigo-700',
+              )}
+            >
+              {linked.hosted_on_name ? (
+                <span className="truncate">Host: {linked.hosted_on_name}</span>
+              ) : null}
+              {linked.shared_infrastructure ? (
+                <span
+                  className={cn(
+                    'shrink-0 rounded px-1 text-[8px] font-semibold uppercase',
+                    isDarkSurface
+                      ? 'bg-indigo-500/25 text-indigo-200'
+                      : 'bg-indigo-100 text-indigo-700',
+                  )}
+                >
+                  Shared
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
 

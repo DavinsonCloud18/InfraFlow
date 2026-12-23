@@ -11,6 +11,7 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.component import InfrastructureComponent
     from app.models.connection import Connection
+    from app.models.hosting import ComponentEnvironmentAssignment
     from app.models.zone import Zone
 
 
@@ -26,6 +27,12 @@ class Diagram(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    environment: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="unspecified", index=True
+    )
+    environment_review_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     viewport_x: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     viewport_y: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     viewport_zoom: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
@@ -112,6 +119,13 @@ class DiagramNode(Base):
     component_id: Mapped[str | None] = mapped_column(
         String(64),
         ForeignKey("infrastructure_components.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    # Phase 9: explicit environment assignment context for this node
+    environment_assignment_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("component_environment_assignments.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )

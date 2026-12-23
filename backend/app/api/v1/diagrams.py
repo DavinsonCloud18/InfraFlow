@@ -11,6 +11,7 @@ from app.schemas.diagram import (
     DiagramDetailResponse,
     DiagramEdgeConnectionLinkRequest,
     DiagramEdgeResponse,
+    DiagramEnvironmentChangeRequest,
     DiagramNodeComponentLinkRequest,
     DiagramNodeCreateRequest,
     DiagramNodeResponse,
@@ -66,6 +67,19 @@ def update_diagram(
     db: Session = Depends(get_db),
 ) -> DiagramDetailResponse:
     return DiagramService(db).update_diagram(diagram_id, payload)
+
+
+@router.post(
+    "/{diagram_id}/environment",
+    response_model=DiagramDetailResponse,
+    summary="Explicitly change a topology's environment after validating all linked resources",
+)
+def change_diagram_environment(
+    diagram_id: str,
+    payload: DiagramEnvironmentChangeRequest,
+    db: Session = Depends(get_db),
+) -> DiagramDetailResponse:
+    return DiagramService(db).change_diagram_environment(diagram_id, payload)
 
 
 @router.delete(

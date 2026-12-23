@@ -21,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { getEnvironmentDisplay } from '@/modules/inventory/constants';
 import { DisplayConfigPopover } from '@/modules/topology/components/DisplayConfigPopover';
 import { countActiveFilters } from '@/modules/topology/utils/visualization';
 import { useTopologyStore } from '@/stores';
@@ -46,6 +47,10 @@ export function TopToolbar({
 
   const diagramId = useTopologyStore((s) => s.diagramId);
   const diagramName = useTopologyStore((s) => s.diagramName);
+  const diagramEnvironment = useTopologyStore((s) => s.diagramEnvironment);
+  const diagramEnvironmentReviewRequired = useTopologyStore(
+    (s) => s.diagramEnvironmentReviewRequired,
+  );
   const diagramZones = useTopologyStore((s) => s.diagramZones);
   const nodes = useTopologyStore((s) => s.nodes);
   const edges = useTopologyStore((s) => s.edges);
@@ -176,6 +181,28 @@ export function TopToolbar({
           )}
           Save
         </button>
+
+        {/* Phase 9: Always-visible Topology Environment indicator */}
+        {diagramId ? (
+          <span
+            data-testid="topology-environment-badge"
+            className={cn(
+              'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold',
+              diagramEnvironmentReviewRequired
+                ? 'border-amber-300 bg-amber-50 text-amber-800'
+                : 'border-blue-200 bg-blue-50 text-blue-700',
+            )}
+            title={
+              diagramEnvironmentReviewRequired
+                ? 'Mixed-environment diagram — review required'
+                : `Topology Environment: ${getEnvironmentDisplay(diagramEnvironment)}`
+            }
+          >
+            {diagramEnvironmentReviewRequired
+              ? 'Env: Review Required'
+              : `Env: ${getEnvironmentDisplay(diagramEnvironment)}`}
+          </span>
+        ) : null}
 
         {/* Explicit Save status indicator */}
         <span data-testid="save-status-indicator" className="text-xs">

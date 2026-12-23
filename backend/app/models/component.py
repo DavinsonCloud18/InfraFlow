@@ -19,6 +19,7 @@ from app.database.base import Base
 
 if TYPE_CHECKING:
     from app.models.diagram import DiagramNode
+    from app.models.hosting import ComponentEnvironmentAssignment, HostingRelationship
     from app.models.zone import Zone
 
 
@@ -81,25 +82,41 @@ class InfrastructureComponent(Base):
         back_populates="component",
         passive_deletes=True,
     )
+    environment_assignments: Mapped[list[ComponentEnvironmentAssignment]] = relationship(
+        "ComponentEnvironmentAssignment",
+        back_populates="component",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ComponentEnvironmentAssignment.created_at",
+    )
+    hosting_relationships: Mapped[list[HostingRelationship]] = relationship(
+        "HostingRelationship",
+        foreign_keys="HostingRelationship.host_component_id",
+        back_populates="host_component",
+    )
+    hosted_by_relationships: Mapped[list[HostingRelationship]] = relationship(
+        "HostingRelationship",
+        foreign_keys="HostingRelationship.hosted_component_id",
+        back_populates="hosted_component",
+    )
 
 
 class ComponentIPAddress(Base):
-    """Separate IP address entity associated with an infrastructure component."""
+    """Separate IP address entity associated with an infrastructure component and optional env assignment."""
 
     __tablename__ = "component_ip_addresses"
-    __table_args__ = (
-        UniqueConstraint(
-            "component_id",
-            "address",
-            name="uq_component_ip_addresses_component_id_address",
-        ),
-    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     component_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("infrastructure_components.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
+    )
+    environment_assignment_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("component_environment_assignments.id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
     address: Mapped[str] = mapped_column(String(45), nullable=False, index=True)
@@ -115,5 +132,9 @@ class ComponentIPAddress(Base):
 
     component: Mapped[InfrastructureComponent] = relationship(
         "InfrastructureComponent",
+        back_populates="ip_addresses",
+    )
+    environment_assignment: Mapped[ComponentEnvironmentAssignment | None] = relationship(
+        "ComponentEnvironmentAssignment",
         back_populates="ip_addresses",
     )

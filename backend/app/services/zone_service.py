@@ -243,6 +243,7 @@ class ZoneService:
 
         from app.models.component import InfrastructureComponent
         from app.models.diagram import DiagramZone
+        from app.models.hosting import ComponentEnvironmentAssignment
 
         zone = self._repo.get_by_id_with_details(zone_id)
         if zone is None:
@@ -262,6 +263,11 @@ class ZoneService:
             self._session.execute(
                 update(InfrastructureComponent)
                 .where(InfrastructureComponent.zone_id == zone_id)
+                .values(zone_id=None)
+            )
+            self._session.execute(
+                update(ComponentEnvironmentAssignment)
+                .where(ComponentEnvironmentAssignment.zone_id == zone_id)
                 .values(zone_id=None)
             )
             self._session.execute(delete(DiagramZone).where(DiagramZone.zone_id == zone_id))

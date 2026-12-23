@@ -311,9 +311,9 @@ def test_diagram_zone_visual_separation_and_multi_diagram_connection_linking(
         },
     ).json()
 
-    diag_a = client.post("/api/v1/diagrams", json={"name": "Topology A"}).json()["id"]
-    diag_b = client.post("/api/v1/diagrams", json={"name": "Topology B"}).json()["id"]
-    diag_c = client.post("/api/v1/diagrams", json={"name": "Topology C (Empty)"}).json()["id"]
+    diag_a = client.post("/api/v1/diagrams", json={"name": "Topology A", "environment": "production"}).json()["id"]
+    diag_b = client.post("/api/v1/diagrams", json={"name": "Topology B", "environment": "production"}).json()["id"]
+    diag_c = client.post("/api/v1/diagrams", json={"name": "Topology C (Empty)", "environment": "production"}).json()["id"]
 
     # 1. Add SAME Zone to Diagram A and Diagram B with independent layouts
     dz_a = client.post(

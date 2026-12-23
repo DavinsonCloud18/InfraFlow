@@ -2,18 +2,31 @@ import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { useFieldArray, useForm } from 'react-hook-form';
-import { Plus, Trash2, X } from 'lucide-react';
-import { COMPONENT_TYPE_LIST, ENVIRONMENT_OPTIONS } from '@/modules/inventory/constants';
+import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
+import {
+  COMPONENT_TYPE_LIST,
+  ENVIRONMENT_OPTIONS,
+  getEnvironmentDisplay,
+} from '@/modules/inventory/constants';
 import {
   componentFormSchema,
+  isValidIpAddress,
   type ComponentFormValues,
 } from '@/modules/inventory/schemas/component';
-import type {
-  CreateComponentPayload,
-  UpdateComponentPayload,
+import {
+  checkComponentIpConflicts,
+  type CreateComponentPayload,
+  type UpdateComponentPayload,
 } from '@/modules/inventory/services/componentsApi';
 import type { ComponentDetailDto } from '@/modules/inventory/types';
 import { listZones } from '@/modules/zones/services/zonesApi';
+
+export interface EditableIpPayload {
+  ip_id?: string;
+  address: string;
+  label: string | null;
+  is_primary: boolean;
+}
 
 interface ComponentFormModalProps {
   isOpen: boolean;
@@ -24,7 +37,10 @@ interface ComponentFormModalProps {
   isSubmitting?: boolean;
   onClose: () => void;
   onSubmitCreate?: (payload: CreateComponentPayload) => Promise<void>;
-  onSubmitEdit?: (payload: UpdateComponentPayload) => Promise<void>;
+  onSubmitEdit?: (
+    payload: UpdateComponentPayload,
+    ipAddresses: EditableIpPayload[],
+  ) => Promise<void>;
 }
 
 function toDefaultValues(initial?: ComponentDetailDto | null): ComponentFormValues {
@@ -65,6 +81,7 @@ function toDefaultValues(initial?: ComponentDetailDto | null): ComponentFormValu
     storage_gb: initial.storage_gb != null ? String(initial.storage_gb) : '',
     additional_specs: initial.additional_specs ?? '',
     ip_addresses: initial.ip_addresses.map((ip) => ({
+      ip_id: ip.id,
       address: ip.address,
       label: ip.label ?? '',
       is_primary: ip.is_primary,
@@ -85,7 +102,10 @@ export function ComponentFormModal({
 }: ComponentFormModalProps) {
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [pendingEditPayload, setPendingEditPayload] = useState<UpdateComponentPayload | null>(null);
+  const [pendingEditPayload, setPendingEditPayload] = useState<{
+    component: UpdateComponentPayload;
+    ipAddresses: EditableIpPayload[];
+  } | null>(null);
 
   const {
     register,
@@ -100,7 +120,7 @@ export function ComponentFormModal({
     defaultValues: toDefaultValues(initialData),
   });
 
-  const { fields, append, remove } = useFieldArray({
+  const { fields, append, remove, replace } = useFieldArray({
     control,
     name: 'ip_addresses',
   });
@@ -108,6 +128,11 @@ export function ComponentFormModal({
   const watchedType = watch('component_type');
   const watchedEnvironment = watch('environment');
   const watchedIps = watch('ip_addresses') ?? [];
+  const validTypedIps = watchedIps
+    .map((row) => (row?.address ?? '').trim())
+    .filter((addr) => addr.length >= 2 && isValidIpAddress(addr));
+  const validTypedIpsKey = validTypedIps.join(',');
+  const excludeComponentIdForCheck = mode === 'edit' ? initialData?.id ?? null : null;
 
   const envZonesQuery = useQuery({
     queryKey: ['zones', 'for-env', watchedEnvironment],
@@ -121,14 +146,48 @@ export function ComponentFormModal({
     enabled: isOpen,
   });
 
+  const ipConflictsQuery = useQuery({
+    queryKey: [
+      'components',
+      'ip-conflicts',
+      watchedEnvironment ?? 'unspecified',
+      validTypedIpsKey,
+      excludeComponentIdForCheck,
+    ],
+    queryFn: () =>
+      checkComponentIpConflicts({
+        environment: watchedEnvironment ?? 'unspecified',
+        addresses: validTypedIps,
+        exclude_component_id: excludeComponentIdForCheck,
+      }),
+    enabled: isOpen && validTypedIps.length > 0,
+  });
+
+  const ipConflicts = Array.isArray(ipConflictsQuery.data?.conflicts)
+    ? ipConflictsQuery.data.conflicts
+    : [];
+  const conflictsByAddress = new Map<string, string[]>();
+  for (const c of ipConflicts) {
+    const key = c.address.trim().toLowerCase();
+    const list = conflictsByAddress.get(key) ?? [];
+    list.push(c.component_name);
+    conflictsByAddress.set(key, list);
+  }
+
   useEffect(() => {
     if (isOpen) {
       setServerError(null);
       setConfirmDiscard(false);
       setPendingEditPayload(null);
-      reset(toDefaultValues(initialData));
+      const defaults = toDefaultValues(initialData);
+      replace(defaults.ip_addresses ?? []);
+      reset(defaults);
+    } else {
+      const empty = toDefaultValues(null);
+      replace([]);
+      reset(empty);
     }
-  }, [isOpen, initialData, reset]);
+  }, [isOpen, initialData, reset, replace]);
 
   if (!isOpen) return null;
 
@@ -147,7 +206,7 @@ export function ComponentFormModal({
     if (!pendingEditPayload || !onSubmitEdit) return;
     setServerError(null);
     try {
-      await onSubmitEdit(pendingEditPayload);
+      await onSubmitEdit(pendingEditPayload.component, pendingEditPayload.ipAddresses);
       setPendingEditPayload(null);
       setConfirmDiscard(false);
       onClose();
@@ -159,7 +218,7 @@ export function ComponentFormModal({
 
   const handleSetPrimary = (targetIndex: number) => {
     watchedIps.forEach((_row, idx) => {
-      setValue(`ip_addresses.${idx}.is_primary`, idx === targetIndex);
+      setValue(`ip_addresses.${idx}.is_primary`, idx === targetIndex, { shouldDirty: true });
     });
   };
 
@@ -185,20 +244,27 @@ export function ComponentFormModal({
       additional_specs: values.additional_specs?.trim() || null,
     };
 
+    const normalizedIps: EditableIpPayload[] = (values.ip_addresses ?? []).map((ip) => ({
+      ip_id: ip.ip_id,
+      address: ip.address.trim(),
+      label: ip.label?.trim() || null,
+      is_primary: Boolean(ip.is_primary),
+    }));
+
     try {
       if (mode === 'create' && onSubmitCreate) {
         await onSubmitCreate({
           ...common,
-          ip_addresses: (values.ip_addresses ?? []).map((ip) => ({
-            address: ip.address.trim(),
-            label: ip.label?.trim() || null,
-            is_primary: Boolean(ip.is_primary),
+          ip_addresses: normalizedIps.map((ip) => ({
+            address: ip.address,
+            label: ip.label,
+            is_primary: ip.is_primary,
           })),
         });
         onClose();
       } else if (mode === 'edit' && onSubmitEdit) {
         setConfirmDiscard(false);
-        setPendingEditPayload(common);
+        setPendingEditPayload({ component: common, ipAddresses: normalizedIps });
       }
     } catch (err) {
       setServerError(err instanceof Error ? err.message : 'Failed to save component.');
@@ -488,96 +554,109 @@ export function ComponentFormModal({
               </div>
             </fieldset>
 
-            {/* Section 4: Network Information (IP addresses during creation) */}
-            {mode === 'create' ? (
-              <fieldset className="space-y-2.5 border-t border-border pt-4">
-                <div className="flex items-center justify-between">
-                  <legend className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    Network Information (IP Addresses)
-                  </legend>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      append({
-                        address: '',
-                        label: '',
-                        is_primary: fields.length === 0,
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted"
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    Add IP Address
-                  </button>
-                </div>
+            {/* Section 4: Network Information (IP addresses — editable in both create and edit modes) */}
+            <fieldset className="space-y-2.5 border-t border-border pt-4">
+              <div className="flex items-center justify-between">
+                <legend className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Network Information (IP Addresses)
+                </legend>
+                <button
+                  type="button"
+                  onClick={() =>
+                    append({
+                      address: '',
+                      label: '',
+                      is_primary: fields.length === 0,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  Add IP Address
+                </button>
+              </div>
 
-                {errors.ip_addresses?.message ? (
-                  <p className="text-[11px] text-destructive">{errors.ip_addresses.message}</p>
-                ) : null}
+              {errors.ip_addresses?.message ? (
+                <p className="text-[11px] text-destructive">{errors.ip_addresses.message}</p>
+              ) : null}
 
-                {fields.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    No IP addresses added yet. IP addresses are optional and managed as separate
-                    records.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {fields.map((field, index) => (
-                      <div
-                        key={field.id}
-                        className="flex flex-wrap items-start gap-2 rounded-md border border-border bg-background p-2.5"
-                      >
-                        <div className="min-w-[160px] flex-1">
-                          <input
-                            type="text"
-                            placeholder="IPv4 or IPv6 (e.g. 10.10.1.15)"
-                            aria-label={`IP address ${index + 1}`}
-                            {...register(`ip_addresses.${index}.address`)}
-                            className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
-                          />
-                          {errors.ip_addresses?.[index]?.address ? (
-                            <p className="mt-1 text-[11px] text-destructive">
-                              {errors.ip_addresses[index]?.address?.message}
-                            </p>
-                          ) : null}
-                        </div>
-                        <div className="w-36">
-                          <input
-                            type="text"
-                            placeholder="Label (e.g. eth0)"
-                            aria-label={`IP label ${index + 1}`}
-                            {...register(`ip_addresses.${index}.label`)}
-                            className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
-                          />
-                        </div>
-                        <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-foreground">
-                          <input
-                            type="radio"
-                            name="primary-ip-radio"
-                            checked={Boolean(watchedIps[index]?.is_primary)}
-                            onChange={() => handleSetPrimary(index)}
-                          />
-                          Primary
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => remove(index)}
-                          aria-label={`Remove IP ${index + 1}`}
-                          className="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
+              {fields.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No IP addresses added yet. IP addresses are optional and managed as separate
+                  records.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {fields.map((field, index) => (
+                    <div
+                      key={field.id}
+                      className="flex flex-wrap items-start gap-2 rounded-md border border-border bg-background p-2.5"
+                    >
+                      <div className="min-w-[160px] flex-1">
+                        <input
+                          type="text"
+                          placeholder="IPv4 or IPv6 (e.g. 10.10.1.15)"
+                          aria-label={`IP address ${index + 1}`}
+                          {...register(`ip_addresses.${index}.address`)}
+                          className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                        />
+                        {errors.ip_addresses?.[index]?.address ? (
+                          <p className="mt-1 text-[11px] text-destructive">
+                            {errors.ip_addresses[index]?.address?.message}
+                          </p>
+                        ) : (() => {
+                            const typed = (watchedIps[index]?.address ?? '').trim().toLowerCase();
+                            const usedBy = typed ? conflictsByAddress.get(typed) : undefined;
+                            if (!usedBy || usedBy.length === 0) return null;
+                            return (
+                              <p
+                                data-testid={`ip-conflict-warning-${index}`}
+                                className="mt-1 flex items-start gap-1 text-[11px] text-amber-700 dark:text-amber-400"
+                              >
+                                <AlertTriangle
+                                  className="mt-0.5 h-3 w-3 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>
+                                  Already used by <strong>{usedBy.join(', ')}</strong> in{' '}
+                                  {getEnvironmentDisplay(watchedEnvironment ?? 'unspecified')}{' '}
+                                  (allowed for VIP, co-located services, or separate VPCs).
+                                </span>
+                              </p>
+                            );
+                          })()}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </fieldset>
-            ) : (
-              <p className="border-t border-border pt-3 text-xs text-muted-foreground">
-                IP addresses are managed individually from the Component Detail view so IP changes
-                never alter component identity.
-              </p>
-            )}
+                      <div className="w-36">
+                        <input
+                          type="text"
+                          placeholder="Label (e.g. eth0)"
+                          aria-label={`IP label ${index + 1}`}
+                          {...register(`ip_addresses.${index}.label`)}
+                          className="w-full rounded-md border border-border bg-card px-2 py-1 text-xs"
+                        />
+                      </div>
+                      <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-foreground">
+                        <input
+                          type="radio"
+                          name="primary-ip-radio"
+                          checked={Boolean(watchedIps[index]?.is_primary)}
+                          onChange={() => handleSetPrimary(index)}
+                        />
+                        Primary
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => remove(index)}
+                        aria-label={`Remove IP ${index + 1}`}
+                        className="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </fieldset>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3">
@@ -607,7 +686,7 @@ export function ComponentFormModal({
             ) : pendingEditPayload ? (
               <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
                 <span className="font-medium">
-                  Confirm saving changes to <strong>{pendingEditPayload.name}</strong>?
+                  Confirm saving changes to <strong>{pendingEditPayload.component.name}</strong>?
                 </span>
                 <div className="flex items-center gap-2">
                   <button

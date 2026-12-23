@@ -25,6 +25,8 @@ from app.schemas.dashboard import (
 from app.services.network_test_service import _derive_connection_summary
 
 _COMPONENT_TYPE_LABELS: dict[str, str] = {
+    "physical_machine": "Physical Machine",
+    "virtual_machine": "Virtual Machine",
     "application_server": "Application Server",
     "web_server": "Web Server",
     "database_server": "Database Server",

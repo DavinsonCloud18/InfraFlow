@@ -2,10 +2,12 @@ import {
   Activity,
   ArrowLeftRight,
   Boxes,
+  Cpu,
   Database,
   Flame,
   Globe,
   HardDrive,
+  Layers,
   Network,
   Router,
   Server,
@@ -25,6 +27,10 @@ export function ComponentTypeIcon({ type, className = 'h-4 w-4 shrink-0' }: Comp
   const props = { className, style: { color }, 'aria-hidden': true as const };
 
   switch (type) {
+    case 'physical_machine':
+      return <Cpu {...props} />;
+    case 'virtual_machine':
+      return <Layers {...props} />;
     case 'application_server':
       return <Server {...props} />;
     case 'web_server':

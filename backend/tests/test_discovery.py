@@ -479,21 +479,28 @@ def test_alembic_migration_phase4_to_phase5_preserves_existing_data(tmp_path: Pa
     alembic_cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
     alembic_cfg.set_main_option("sqlalchemy.url", settings.resolved_database_url)
 
-    # Upgrade to Phase 4 revision first
+    # Upgrade to Phase 4 revision first and seed a pre-migration component directly in SQLite
     command.upgrade(alembic_cfg, "20261222_0005")
-    app_before = create_app(settings)
-    with TestClient(app_before) as c1:
-        r = c1.post(
-            "/api/v1/components",
-            json={
-                "name": "PRE-MIGRATION-SRV",
-                "component_type": "application_server",
-                "environment": "production",
-            },
-        )
-        assert r.status_code == 201
+    from datetime import datetime, timezone
+    from sqlalchemy import text
+    from app.database.session import build_engine
 
-    # Upgrade to Phase 5 head
+    engine = build_engine(settings)
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO infrastructure_components "
+                    "(id, name, component_type, environment, status, created_at, updated_at) "
+                    "VALUES ('comp_pre_p5', 'PRE-MIGRATION-SRV', 'application_server', 'production', 'active', :now, :now)"
+                ),
+                {"now": now},
+            )
+    finally:
+        engine.dispose()
+
+    # Upgrade to head (through Phase 5 and Phase 9)
     command.upgrade(alembic_cfg, "head")
     app_after = create_app(settings)
     with TestClient(app_after) as c2:

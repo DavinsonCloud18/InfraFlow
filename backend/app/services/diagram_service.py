@@ -14,6 +14,7 @@ from app.models.diagram import (
     DiagramZone,
     utc_now,
 )
+from app.models.hosting import ComponentEnvironmentAssignment
 from app.repositories.component_repository import ComponentRepository
 from app.repositories.connection_repository import ConnectionRepository
 from app.repositories.diagram_repository import DiagramRepository
@@ -26,6 +27,7 @@ from app.schemas.diagram import (
     DiagramDetailResponse,
     DiagramEdgeConnectionLinkRequest,
     DiagramEdgeResponse,
+    DiagramEnvironmentChangeRequest,
     DiagramNodeComponentLinkRequest,
     DiagramNodeCreateRequest,
     DiagramNodeResponse,
@@ -108,6 +110,8 @@ def _to_detail_response(diagram: Diagram) -> DiagramDetailResponse:
         id=diagram.id,
         name=diagram.name,
         description=diagram.description,
+        environment=diagram.environment,  # type: ignore[arg-type]
+        environment_review_required=bool(diagram.environment_review_required),
         viewport=ViewportState(
             x=diagram.viewport_x,
             y=diagram.viewport_y,
@@ -142,6 +146,8 @@ class DiagramService:
                 id=diagram.id,
                 name=diagram.name,
                 description=diagram.description,
+                environment=diagram.environment,  # type: ignore[arg-type]
+                environment_review_required=bool(diagram.environment_review_required),
                 node_count=node_count,
                 edge_count=edge_count,
                 annotation_count=annotation_count,
@@ -157,6 +163,8 @@ class DiagramService:
             id=str(uuid4()),
             name=payload.name,
             description=payload.description,
+            environment=payload.environment,
+            environment_review_required=False,
             viewport_x=0.0,
             viewport_y=0.0,
             viewport_zoom=1.0,
@@ -206,6 +214,122 @@ class DiagramService:
         self._session.commit()
         return _to_detail_response(diagram)
 
+    def _require_component_assignment_for_diagram(
+        self, diagram: Diagram, component_id: str, component_name: str
+    ) -> str | None:
+        """Enforce backend Environment Isolation: component must have an active assignment matching diagram.environment."""
+        from sqlalchemy import select
+
+        if diagram.environment_review_required:
+            raise InfraFlowError(
+                "This topology contains mixed environments and requires explicit environment review before adding resources.",
+                code="ENVIRONMENT_REVIEW_REQUIRED",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
+        stmt = select(ComponentEnvironmentAssignment).where(
+            ComponentEnvironmentAssignment.component_id == component_id,
+            ComponentEnvironmentAssignment.status == "active",
+        )
+        active_asgns = list(self._session.scalars(stmt))
+        if diagram.environment == "unspecified":
+            return active_asgns[0].id if active_asgns else None
+
+        match = next((a for a in active_asgns if a.environment == diagram.environment), None)
+        if match is None:
+            raise InfraFlowError(
+                f"Component '{component_name}' does not have an active environment assignment for '{diagram.environment}'.",
+                code="ENVIRONMENT_MISMATCH",
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            )
+        return match.id
+
+    def change_diagram_environment(
+        self, diagram_id: str, payload: DiagramEnvironmentChangeRequest
+    ) -> DiagramDetailResponse:
+        """Explicitly change topology environment only if ALL linked components, zones, and connections are compatible."""
+        from sqlalchemy import select
+
+        diagram = self._repo.get_by_id_with_content(diagram_id)
+        if diagram is None:
+            raise InfraFlowError(
+                "Diagram not found.",
+                code="DIAGRAM_NOT_FOUND",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+        target_env = payload.environment
+        conflicts: list[dict[str, str]] = []
+
+        # Validate all linked Zones
+        for dz in diagram.diagram_zones:
+            if dz.zone is not None and target_env != "unspecified" and dz.zone.environment != target_env:
+                conflicts.append(
+                    {
+                        "field": "zone",
+                        "message": f"Zone '{dz.zone.name}' belongs to '{dz.zone.environment}', not '{target_env}'.",
+                    }
+                )
+
+        # Validate all linked Components have active assignment in target_env
+        resolved_node_asgn: dict[str, str | None] = {}
+        for node in diagram.nodes:
+            if node.component_id is None:
+                continue
+            asgns = list(
+                self._session.scalars(
+                    select(ComponentEnvironmentAssignment).where(
+                        ComponentEnvironmentAssignment.component_id == node.component_id,
+                        ComponentEnvironmentAssignment.status == "active",
+                    )
+                )
+            )
+            if target_env == "unspecified":
+                resolved_node_asgn[node.id] = asgns[0].id if asgns else None
+            else:
+                match = next((a for a in asgns if a.environment == target_env), None)
+                if match is None:
+                    comp_name = node.component.name if node.component else node.label
+                    conflicts.append(
+                        {
+                            "field": "component",
+                            "message": f"Component '{comp_name}' is not assigned to '{target_env}'.",
+                        }
+                    )
+                else:
+                    resolved_node_asgn[node.id] = match.id
+
+        # Validate all linked Connections
+        for edge in diagram.edges:
+            if edge.connection is not None and target_env != "unspecified":
+                if edge.connection.environment != target_env:
+                    conn_label = edge.connection.name or edge.connection.id
+                    conflicts.append(
+                        {
+                            "field": "connection",
+                            "message": f"Connection '{conn_label}' belongs to '{edge.connection.environment}', not '{target_env}'.",
+                        }
+                    )
+
+        if conflicts:
+            raise InfraFlowError(
+                f"Cannot change topology environment to '{target_env}' because {len(conflicts)} linked resource(s) are incompatible.",
+                code="ENVIRONMENT_CHANGE_CONFLICT",
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                details=conflicts,
+            )
+
+        now = utc_now()
+        diagram.environment = target_env
+        diagram.environment_review_required = False
+        for node in diagram.nodes:
+            if node.id in resolved_node_asgn:
+                node.environment_assignment_id = resolved_node_asgn[node.id]
+        diagram.updated_at = now
+        self._session.commit()
+        self._session.expire_all()
+        return self.get_diagram(diagram_id)
+
     def delete_diagram(self, diagram_id: str) -> None:
         diagram = self._repo.get_by_id(diagram_id)
         if diagram is None:
@@ -248,6 +372,19 @@ class DiagramService:
                 f"Zone '{zone.name}' is already represented in this diagram.",
                 code="DUPLICATE_DIAGRAM_ZONE",
                 status_code=status.HTTP_409_CONFLICT,
+            )
+
+        if diagram.environment_review_required:
+            raise InfraFlowError(
+                "This topology requires environment review before adding Zones.",
+                code="ENVIRONMENT_REVIEW_REQUIRED",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        if diagram.environment != "unspecified" and zone.environment != diagram.environment:
+            raise InfraFlowError(
+                f"Zone '{zone.name}' ({zone.environment}) cannot be added to a '{diagram.environment}' topology.",
+                code="ENVIRONMENT_MISMATCH",
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             )
 
         now = utc_now()
@@ -391,10 +528,15 @@ class DiagramService:
                 component_service = ComponentService(self._session)
                 component = component_service.create_component_in_session(payload.new_component)
 
+            assignment_id = self._require_component_assignment_for_diagram(
+                diagram, component.id, component.name
+            )
+
             node = DiagramNode(
                 id=f"node_{uuid4().hex[:16]}",
                 diagram_id=diagram.id,
                 component_id=component.id,
+                environment_assignment_id=assignment_id,
                 label=component.name,
                 custom_label=payload.custom_label,
                 visual_type=map_component_type_to_visual_type(component.component_type),
@@ -468,7 +610,11 @@ class DiagramService:
                         code="ARCHIVED_COMPONENT_NOT_ALLOWED",
                         status_code=status.HTTP_409_CONFLICT,
                     )
+                assignment_id = self._require_component_assignment_for_diagram(
+                    diagram, component.id, component.name
+                )
                 node.component_id = component.id
+                node.environment_assignment_id = assignment_id
                 node.label = component.name
                 node.visual_type = map_component_type_to_visual_type(component.component_type)
 
@@ -521,6 +667,19 @@ class DiagramService:
                 assert payload.new_connection is not None
                 conn_service = ConnectionService(self._session)
                 conn = conn_service.create_connection_in_session(payload.new_connection)
+
+            if diagram.environment_review_required:
+                raise InfraFlowError(
+                    "This topology requires environment review before adding Connections.",
+                    code="ENVIRONMENT_REVIEW_REQUIRED",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
+            if diagram.environment != "unspecified" and conn.environment != diagram.environment:
+                raise InfraFlowError(
+                    f"Connection ({conn.environment}) cannot be added to a '{diagram.environment}' topology.",
+                    code="ENVIRONMENT_MISMATCH",
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                )
 
             # Resolve endpoint nodes in this diagram (both endpoint components MUST exist on canvas!)
             nodes_by_id = {n.id: n for n in diagram.nodes}

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { connectionLinkSummarySchema } from '@/modules/connections/schemas/connection';
-import { componentLinkSummarySchema } from '@/modules/inventory/schemas/component';
+import {
+  componentLinkSummarySchema,
+  environmentTypeSchema,
+} from '@/modules/inventory/schemas/component';
 import { zoneLinkSummarySchema } from '@/modules/zones/schemas/zone';
 
 export const visualNodeTypeSchema = z.enum([
@@ -45,12 +48,14 @@ export const annotationStyleDataSchema = z.object({
   stroke_width: z.number().nullable().optional(),
   font_size: z.number().nullable().optional(),
   opacity: z.number().nullable().optional(),
+  group_id: z.string().nullable().optional(),
 });
 
 export const zoneVisualSettingsSchema = z.object({
   border_style: strokeStyleSchema.nullable().optional(),
   opacity: z.number().nullable().optional(),
   collapsed: z.boolean().nullable().optional(),
+  group_id: z.string().nullable().optional(),
 });
 
 export const diagramZoneSchema = z.object({
@@ -119,6 +124,8 @@ export const diagramSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().nullable(),
+  environment: environmentTypeSchema.optional(),
+  environment_review_required: z.boolean().optional(),
   node_count: z.number(),
   edge_count: z.number(),
   annotation_count: z.number(),
@@ -130,6 +137,8 @@ export const diagramDetailSchema = z.object({
   id: z.string(),
   name: z.string(),
   description: z.string().nullable(),
+  environment: environmentTypeSchema.optional(),
+  environment_review_required: z.boolean().optional(),
   viewport: viewportStateSchema,
   zones: z.array(diagramZoneSchema).optional().default([]),
   nodes: z.array(diagramNodeSchema),

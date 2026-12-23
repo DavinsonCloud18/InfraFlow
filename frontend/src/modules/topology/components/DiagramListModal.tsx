@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ENVIRONMENT_OPTIONS, getEnvironmentDisplay } from '@/modules/inventory/constants';
+import type { EnvironmentType } from '@/modules/inventory/types';
 import type { DiagramSummaryDto } from '@/schemas/diagram';
 
 interface DiagramListModalProps {
@@ -10,7 +12,11 @@ interface DiagramListModalProps {
   isBusy: boolean;
   onClose: () => void;
   onSelectDiagram: (diagramId: string) => void;
-  onCreateDiagram: (name: string, description: string | null) => Promise<void>;
+  onCreateDiagram: (
+    name: string,
+    description: string | null,
+    environment: EnvironmentType,
+  ) => Promise<void>;
   onRenameDiagram: (diagramId: string, name: string) => Promise<void>;
   onDeleteDiagram: (diagramId: string) => Promise<void>;
 }
@@ -29,6 +35,7 @@ export function DiagramListModal({
 }: DiagramListModalProps) {
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
+  const [newEnvironment, setNewEnvironment] = useState<EnvironmentType>('production');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -45,7 +52,7 @@ export function DiagramListModal({
     }
     setErrorMessage(null);
     try {
-      await onCreateDiagram(trimmed, newDescription.trim() || null);
+      await onCreateDiagram(trimmed, newDescription.trim() || null, newEnvironment);
       setNewName('');
       setNewDescription('');
       onClose();
@@ -121,6 +128,24 @@ export function DiagramListModal({
               aria-label="New diagram description"
               className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
             />
+            <div>
+              <label htmlFor="new-diag-env" className="block text-[11px] font-medium text-foreground">
+                Environment *
+              </label>
+              <select
+                id="new-diag-env"
+                aria-label="New diagram environment"
+                value={newEnvironment}
+                onChange={(e) => setNewEnvironment(e.target.value as EnvironmentType)}
+                className="mt-1 w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
+              >
+                {ENVIRONMENT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               type="submit"
               disabled={isBusy}
@@ -225,8 +250,9 @@ export function DiagramListModal({
                               ) : null}
                             </div>
                             <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              {item.node_count} nodes • {item.edge_count} edges •{' '}
-                              {item.annotation_count} annotations
+                              {getEnvironmentDisplay(item.environment ?? 'unspecified')} •{' '}
+                              {item.node_count} nodes • {item.edge_count} edges
+                              {item.environment_review_required ? ' • Review needed' : ''}
                             </p>
                           </button>
 

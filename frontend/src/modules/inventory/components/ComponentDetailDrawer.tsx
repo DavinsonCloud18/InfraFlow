@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { ComponentEnvironmentAndHostingPanel } from '@/modules/hosting/components/ComponentEnvironmentAndHostingPanel';
 import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
 import {
   getComponentTypeDisplay,
@@ -61,6 +62,9 @@ export function ComponentDetailDrawer({
   const [newIpLabel, setNewIpLabel] = useState('');
   const [newIpPrimary, setNewIpPrimary] = useState(false);
   const [ipError, setIpError] = useState<string | null>(null);
+  const [confirmAddIp, setConfirmAddIp] = useState(false);
+  const [confirmDeleteIpId, setConfirmDeleteIpId] = useState<string | null>(null);
+  const [confirmDiscardDrawer, setConfirmDiscardDrawer] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [confirmPermanentDelete, setConfirmPermanentDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -129,6 +133,8 @@ export function ComponentDetailDrawer({
       setNewIpLabel('');
       setNewIpPrimary(false);
       setIpError(null);
+      setConfirmAddIp(false);
+      setConfirmDiscardDrawer(false);
       invalidateInventoryAndDiagrams();
     },
     onError: (err) => {
@@ -146,6 +152,7 @@ export function ComponentDetailDrawer({
   const deleteIpMutation = useMutation({
     mutationFn: (ipId: string) => deleteComponentIp(componentId!, ipId),
     onSuccess: () => {
+      setConfirmDeleteIpId(null);
       invalidateInventoryAndDiagrams();
     },
   });
@@ -153,6 +160,21 @@ export function ComponentDetailDrawer({
   if (!componentId) return null;
 
   const component = detailQuery.data;
+  const hasUnsavedInlineInput = Boolean(newIpAddress.trim() || newIpLabel.trim());
+
+  const handleRequestDrawerClose = () => {
+    if (hasUnsavedInlineInput && !confirmDiscardDrawer) {
+      setConfirmDiscardDrawer(true);
+      return;
+    }
+    setConfirmDiscardDrawer(false);
+    setConfirmAddIp(false);
+    setConfirmDeleteIpId(null);
+    setNewIpAddress('');
+    setNewIpLabel('');
+    setNewIpPrimary(false);
+    onClose();
+  };
 
   const handleAddIpSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -161,7 +183,7 @@ export function ComponentDetailDrawer({
       return;
     }
     setIpError(null);
-    addIpMutation.mutate();
+    setConfirmAddIp(true);
   };
 
   return (
@@ -186,13 +208,42 @@ export function ComponentDetailDrawer({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestDrawerClose}
             aria-label="Close component detail"
             className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
+
+        {confirmDiscardDrawer ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-xs text-amber-900">
+            <span className="font-medium">You have unsaved changes. Discard them and close?</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscardDrawer(false)}
+                className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscardDrawer(false);
+                  setConfirmAddIp(false);
+                  setNewIpAddress('');
+                  setNewIpLabel('');
+                  setNewIpPrimary(false);
+                  onClose();
+                }}
+                className="rounded-md bg-destructive px-2.5 py-1 text-xs font-medium text-white hover:bg-destructive/90"
+              >
+                Discard Changes
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {detailQuery.isPending ? (
@@ -451,26 +502,48 @@ export function ComponentDetailDrawer({
                           ) : null}
                         </div>
                         <div className="flex items-center gap-1">
-                          {!ip.is_primary ? (
-                            <button
-                              type="button"
-                              onClick={() => setPrimaryIpMutation.mutate(ip.id)}
-                              title="Set as primary IP"
-                              aria-label={`Set ${ip.address} as primary`}
-                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            >
-                              <Star className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            onClick={() => deleteIpMutation.mutate(ip.id)}
-                            title="Remove IP address"
-                            aria-label={`Delete ${ip.address}`}
-                            className="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {confirmDeleteIpId === ip.id ? (
+                            <div className="flex items-center gap-1 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => deleteIpMutation.mutate(ip.id)}
+                                disabled={deleteIpMutation.isPending}
+                                className="rounded bg-destructive px-2 py-0.5 font-medium text-white hover:bg-destructive/90"
+                              >
+                                Confirm Remove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteIpId(null)}
+                                className="rounded border border-border bg-card px-2 py-0.5 text-foreground hover:bg-muted"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              {!ip.is_primary ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setPrimaryIpMutation.mutate(ip.id)}
+                                  title="Set as primary IP"
+                                  aria-label={`Set ${ip.address} as primary`}
+                                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                >
+                                  <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteIpId(ip.id)}
+                                title="Remove IP address"
+                                aria-label={`Delete ${ip.address}`}
+                                className="rounded p-1 text-muted-foreground hover:bg-red-50 hover:text-red-700"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </li>
                     ))}
@@ -514,6 +587,31 @@ export function ComponentDetailDrawer({
                       Add
                     </button>
                   </div>
+                  {confirmAddIp ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+                      <span>
+                        Confirm adding IP <strong className="font-mono">{newIpAddress.trim()}</strong>?
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmAddIp(false)}
+                          disabled={addIpMutation.isPending}
+                          className="rounded border border-border bg-card px-2.5 py-0.5 text-xs font-medium text-foreground hover:bg-muted"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => addIpMutation.mutate()}
+                          disabled={addIpMutation.isPending}
+                          className="rounded bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        >
+                          {addIpMutation.isPending ? 'Saving...' : 'Confirm Save'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </form>
               </section>
 
@@ -677,6 +775,12 @@ export function ComponentDetailDrawer({
                   </div>
                 ) : null}
               </section>
+
+              {/* Phase 9: Multi-Environment Assignments & Hosting Hierarchy */}
+              <ComponentEnvironmentAndHostingPanel
+                componentId={component.id}
+                componentStatus={component.status}
+              />
 
               {/* Represented Diagrams */}
               <section className="rounded-lg border border-border bg-background p-4">

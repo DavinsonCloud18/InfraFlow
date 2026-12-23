@@ -112,7 +112,7 @@ def _sample_content_payload() -> dict:
 def test_diagram_crud_lifecycle(client: TestClient) -> None:
     create_res = client.post(
         "/api/v1/diagrams",
-        json={"name": "Production Env", "description": "Initial visual topology"},
+        json={"name": "Production Env", "description": "Initial visual topology", "environment": "production"},
     )
     assert create_res.status_code == 201
     created = create_res.json()
@@ -147,7 +147,7 @@ def test_diagram_crud_lifecycle(client: TestClient) -> None:
 def test_save_and_reopen_diagram_persists_nodes_parallel_edges_annotations_and_viewport(
     client: TestClient,
 ) -> None:
-    diagram_id = client.post("/api/v1/diagrams", json={"name": "Main Canvas"}).json()["id"]
+    diagram_id = client.post("/api/v1/diagrams", json={"name": "Main Canvas", "environment": "unspecified"}).json()["id"]
     payload = _sample_content_payload()
 
     save_res = client.put(f"/api/v1/diagrams/{diagram_id}/content", json=payload)
@@ -183,7 +183,7 @@ def test_save_and_reopen_diagram_persists_nodes_parallel_edges_annotations_and_v
 
 
 def test_rejects_invalid_edge_references_and_prevents_orphans(client: TestClient) -> None:
-    diagram_id = client.post("/api/v1/diagrams", json={"name": "Integrity Test"}).json()["id"]
+    diagram_id = client.post("/api/v1/diagrams", json={"name": "Integrity Test", "environment": "unspecified"}).json()["id"]
     payload = _sample_content_payload()
     assert client.put(f"/api/v1/diagrams/{diagram_id}/content", json=payload).status_code == 200
 
@@ -210,8 +210,8 @@ def test_rejects_invalid_edge_references_and_prevents_orphans(client: TestClient
 
 
 def test_rejects_cross_diagram_references(client: TestClient) -> None:
-    diagram_a = client.post("/api/v1/diagrams", json={"name": "Diagram A"}).json()["id"]
-    diagram_b = client.post("/api/v1/diagrams", json={"name": "Diagram B"}).json()["id"]
+    diagram_a = client.post("/api/v1/diagrams", json={"name": "Diagram A", "environment": "unspecified"}).json()["id"]
+    diagram_b = client.post("/api/v1/diagrams", json={"name": "Diagram B", "environment": "unspecified"}).json()["id"]
 
     payload_a = _sample_content_payload()
     assert client.put(f"/api/v1/diagrams/{diagram_a}/content", json=payload_a).status_code == 200
@@ -227,7 +227,7 @@ def test_rejects_cross_diagram_references(client: TestClient) -> None:
 
 
 def test_rejects_invalid_annotation_data_and_untrusted_styles(client: TestClient) -> None:
-    diagram_id = client.post("/api/v1/diagrams", json={"name": "Security Validation"}).json()["id"]
+    diagram_id = client.post("/api/v1/diagrams", json={"name": "Security Validation", "environment": "unspecified"}).json()["id"]
 
     # 1. Invalid freehand content (attempting raw SVG/HTML injection instead of points JSON)
     bad_freehand = {
@@ -290,7 +290,7 @@ def test_transaction_rollback_restores_all_entities_on_mid_save_failure(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    diagram_id = client.post("/api/v1/diagrams", json={"name": "Atomic Save Test"}).json()["id"]
+    diagram_id = client.post("/api/v1/diagrams", json={"name": "Atomic Save Test", "environment": "unspecified"}).json()["id"]
     initial_payload = _sample_content_payload()
     assert client.put(f"/api/v1/diagrams/{diagram_id}/content", json=initial_payload).status_code == 200
 

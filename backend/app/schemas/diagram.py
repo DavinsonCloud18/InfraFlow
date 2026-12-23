@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.component import ComponentCreateRequest, ComponentLinkSummary
+from app.schemas.component import ComponentCreateRequest, ComponentLinkSummary, EnvironmentType
 from app.schemas.connection import ConnectionCreateRequest, ConnectionLinkSummary
 from app.schemas.zone import ZoneLinkSummary
 
@@ -121,6 +121,7 @@ class AnnotationStyleData(BaseModel):
     stroke_width: float | None = Field(default=None, ge=1.0, le=12.0)
     font_size: int | None = Field(default=None, ge=10, le=72)
     opacity: float | None = Field(default=None, ge=0.1, le=1.0)
+    group_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("fill_color", "stroke_color", "text_color")
     @classmethod
@@ -133,6 +134,7 @@ class DiagramCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=2000)
+    environment: EnvironmentType
 
     @field_validator("name")
     @classmethod
@@ -141,6 +143,14 @@ class DiagramCreateRequest(BaseModel):
         if not cleaned:
             raise ValueError("Diagram name cannot be empty.")
         return cleaned
+
+
+class DiagramEnvironmentChangeRequest(BaseModel):
+    """Explicit topology environment change (validated against all linked resources)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    environment: EnvironmentType
 
 
 class DiagramUpdateRequest(BaseModel):
@@ -168,6 +178,7 @@ class ZoneVisualSettings(BaseModel):
     border_style: StrokeStyle | None = None
     opacity: float | None = Field(default=None, ge=0.05, le=1.0)
     collapsed: bool | None = None
+    group_id: str | None = Field(default=None, max_length=64)
 
 
 class DiagramZoneInput(BaseModel):
@@ -581,6 +592,8 @@ class DiagramSummaryResponse(BaseModel):
     id: str
     name: str
     description: str | None
+    environment: EnvironmentType = "unspecified"
+    environment_review_required: bool = False
     node_count: int
     edge_count: int
     annotation_count: int
@@ -597,6 +610,8 @@ class DiagramDetailResponse(BaseModel):
     id: str
     name: str
     description: str | None
+    environment: EnvironmentType = "unspecified"
+    environment_review_required: bool = False
     viewport: ViewportState
     zones: list[DiagramZoneResponse] = Field(default_factory=list)
     nodes: list[DiagramNodeResponse]

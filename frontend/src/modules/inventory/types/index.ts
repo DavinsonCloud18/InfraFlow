@@ -1,4 +1,6 @@
 export type ComponentType =
+  | 'physical_machine'
+  | 'virtual_machine'
   | 'application_server'
   | 'web_server'
   | 'database_server'
@@ -61,6 +63,9 @@ export interface ComponentLinkSummaryDto {
   status: ComponentStatus;
   primary_ip: string | null;
   ip_addresses: IPAddressDto[];
+  assigned_environments?: EnvironmentType[];
+  hosted_on_name?: string | null;
+  shared_infrastructure?: boolean;
 }
 
 export interface ComponentSummaryDto {
@@ -78,6 +83,9 @@ export interface ComponentSummaryDto {
   primary_ip: string | null;
   ip_count: number;
   diagram_count: number;
+  assigned_environments?: EnvironmentType[];
+  hosted_on_name?: string | null;
+  shared_infrastructure?: boolean;
   created_at: string;
   updated_at: string;
   archived_at: string | null;

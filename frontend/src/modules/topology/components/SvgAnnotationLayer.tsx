@@ -24,6 +24,11 @@ interface DragState {
   origY: number;
   origW: number;
   origH: number;
+  memberOrigins?: {
+    annotations: { id: string; x: number; y: number }[];
+    nodes: { id: string; x: number; y: number }[];
+    zones: { id: string; x: number; y: number }[];
+  };
 }
 
 interface SvgAnnotationLayerProps {
@@ -38,11 +43,19 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
 
   const annotations = useTopologyStore((s) => s.annotations);
   const activeTool = useTopologyStore((s) => s.activeTool);
-  const selectedAnnotationId = useTopologyStore((s) => s.selectedAnnotationId);
+  const selectedAnnotationIds = useTopologyStore((s) => s.selectedAnnotationIds);
   const snapToGrid = useTopologyStore((s) => s.snapToGrid);
   const addAnnotation = useTopologyStore((s) => s.addAnnotation);
   const updateAnnotation = useTopologyStore((s) => s.updateAnnotation);
+  const updateAnnotationsGeometryTransient = useTopologyStore(
+    (s) => s.updateAnnotationsGeometryTransient,
+  );
+  const updateNodesGeometryTransient = useTopologyStore((s) => s.updateNodesGeometryTransient);
+  const updateDiagramZonesGeometryTransient = useTopologyStore(
+    (s) => s.updateDiagramZonesGeometryTransient,
+  );
   const selectAnnotation = useTopologyStore((s) => s.selectAnnotation);
+  const toggleAnnotationSelection = useTopologyStore((s) => s.toggleAnnotationSelection);
   const setActiveTool = useTopologyStore((s) => s.setActiveTool);
   const beginInteraction = useTopologyStore((s) => s.beginInteraction);
   const commitInteraction = useTopologyStore((s) => s.commitInteraction);
@@ -167,14 +180,51 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
       const dy = cy - dragState.startCanvasY;
 
       if (dragState.mode === 'move') {
-        updateAnnotation(
-          dragState.annotationId,
-          {
-            positionX: snapValue(dragState.origX + dx, snapToGrid),
-            positionY: snapValue(dragState.origY + dy, snapToGrid),
-          },
-          { recordHistory: false },
-        );
+        const snappedPrimaryX = snapValue(dragState.origX + dx, snapToGrid);
+        const snappedPrimaryY = snapValue(dragState.origY + dy, snapToGrid);
+        const appliedDx = snappedPrimaryX - dragState.origX;
+        const appliedDy = snappedPrimaryY - dragState.origY;
+
+        if (dragState.memberOrigins) {
+          const { annotations: annOrigins, nodes: nodeOrigins, zones: zoneOrigins } =
+            dragState.memberOrigins;
+          if (annOrigins.length > 0) {
+            updateAnnotationsGeometryTransient(
+              annOrigins.map((m) => ({
+                id: m.id,
+                positionX: Math.round((m.x + appliedDx) * 100) / 100,
+                positionY: Math.round((m.y + appliedDy) * 100) / 100,
+              })),
+            );
+          }
+          if (nodeOrigins.length > 0) {
+            updateNodesGeometryTransient(
+              nodeOrigins.map((m) => ({
+                id: m.id,
+                positionX: Math.round((m.x + appliedDx) * 100) / 100,
+                positionY: Math.round((m.y + appliedDy) * 100) / 100,
+              })),
+            );
+          }
+          if (zoneOrigins.length > 0) {
+            updateDiagramZonesGeometryTransient(
+              zoneOrigins.map((m) => ({
+                id: m.id,
+                positionX: Math.round((m.x + appliedDx) * 100) / 100,
+                positionY: Math.round((m.y + appliedDy) * 100) / 100,
+              })),
+            );
+          }
+        } else {
+          updateAnnotation(
+            dragState.annotationId,
+            {
+              positionX: snappedPrimaryX,
+              positionY: snappedPrimaryY,
+            },
+            { recordHistory: false },
+          );
+        }
       } else {
         updateAnnotation(
           dragState.annotationId,
@@ -268,7 +318,29 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
       return;
     }
 
-    selectAnnotation(annotation.id);
+    // Shift-click adds/removes this annotation (and its group) to/from the current multi-selection
+    if (mode === 'move' && event.shiftKey) {
+      toggleAnnotationSelection(annotation.id, true);
+      return;
+    }
+
+    const currentStore = useTopologyStore.getState();
+    const alreadyInMultiSelection =
+      currentStore.selectedAnnotationIds.includes(annotation.id) &&
+      currentStore.selectedAnnotationIds.length +
+        currentStore.selectedNodeIds.length +
+        currentStore.selectedZoneIds.length >
+        1;
+
+    if (!alreadyInMultiSelection) {
+      selectAnnotation(annotation.id);
+    }
+
+    const afterSelect = useTopologyStore.getState();
+    const selAnnSet = new Set(afterSelect.selectedAnnotationIds);
+    const selNodeSet = new Set(afterSelect.selectedNodeIds);
+    const selZoneSet = new Set(afterSelect.selectedZoneIds);
+
     beginInteraction();
     const [cx, cy] = clientToCanvas(event.clientX, event.clientY);
     setDragState({
@@ -280,6 +352,20 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
       origY: annotation.positionY,
       origW: annotation.width,
       origH: annotation.height,
+      memberOrigins:
+        mode === 'move'
+          ? {
+              annotations: afterSelect.annotations
+                .filter((a) => selAnnSet.has(a.id))
+                .map((a) => ({ id: a.id, x: a.positionX, y: a.positionY })),
+              nodes: afterSelect.nodes
+                .filter((n) => selNodeSet.has(n.id))
+                .map((n) => ({ id: n.id, x: n.positionX, y: n.positionY })),
+              zones: afterSelect.diagramZones
+                .filter((z) => selZoneSet.has(z.id))
+                .map((z) => ({ id: z.id, x: z.positionX, y: z.positionY })),
+            }
+          : undefined,
     });
   };
 
@@ -317,7 +403,7 @@ export function SvgAnnotationLayer({ isPanning = false }: SvgAnnotationLayerProp
     >
       <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
         {sortedAnnotations.map((ann) => {
-          const isSelected = selectedAnnotationId === ann.id;
+          const isSelected = selectedAnnotationIds.includes(ann.id);
           const fill = ann.styleData.fill_color ?? 'transparent';
           const stroke = ann.styleData.stroke_color ?? '#3b82f6';
           const strokeWidth = ann.styleData.stroke_width ?? 2;

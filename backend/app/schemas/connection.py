@@ -56,8 +56,11 @@ class ConnectionCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, max_length=200)
+    environment: EnvironmentType | None = None
     source_component_id: str = Field(min_length=1, max_length=64)
     destination_component_id: str = Field(min_length=1, max_length=64)
+    source_assignment_id: str | None = Field(default=None, max_length=64)
+    destination_assignment_id: str | None = Field(default=None, max_length=64)
     purpose: str | None = Field(default=None, max_length=500)
     description: str | None = Field(default=None, max_length=4000)
     ports: list[ConnectionPortInput] = Field(min_length=1, max_length=100)
@@ -92,8 +95,11 @@ class ConnectionUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, max_length=200)
+    environment: EnvironmentType | None = None
     source_component_id: str = Field(min_length=1, max_length=64)
     destination_component_id: str = Field(min_length=1, max_length=64)
+    source_assignment_id: str | None = Field(default=None, max_length=64)
+    destination_assignment_id: str | None = Field(default=None, max_length=64)
     purpose: str | None = Field(default=None, max_length=500)
     description: str | None = Field(default=None, max_length=4000)
     ports: list[ConnectionPortInput] = Field(min_length=1, max_length=100)

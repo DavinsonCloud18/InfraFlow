@@ -8,6 +8,7 @@ import {
 } from '@/modules/connections/services/connectionsApi';
 import { ExportModal } from '@/modules/export/ExportModal';
 import type { CreateComponentPayload } from '@/modules/inventory/services/componentsApi';
+import type { EnvironmentType } from '@/modules/inventory/types';
 import {
   NetworkTestModal,
   type NetworkTestModalContext,
@@ -84,6 +85,7 @@ function TopologyWorkspaceInner({
   const [inspectedTestRecord, setInspectedTestRecord] = useState<NetworkTestDto | null>(null);
 
   const activeDiagramId = useTopologyStore((s) => s.diagramId);
+  const diagramEnvironment = useTopologyStore((s) => s.diagramEnvironment);
   const diagramZones = useTopologyStore((s) => s.diagramZones);
   const nodes = useTopologyStore((s) => s.nodes);
   const edges = useTopologyStore((s) => s.edges);
@@ -192,8 +194,15 @@ function TopologyWorkspaceInner({
   });
 
   const createMutation = useMutation({
-    mutationFn: ({ name, description }: { name: string; description: string | null }) =>
-      createDiagram({ name, description }),
+    mutationFn: ({
+      name,
+      description,
+      environment,
+    }: {
+      name: string;
+      description: string | null;
+      environment: EnvironmentType;
+    }) => createDiagram({ name, description, environment }),
     onSuccess: (created) => {
       queryClient.setQueryData(['diagrams', created.id], created);
       void queryClient.invalidateQueries({ queryKey: ['diagrams'] });
@@ -520,8 +529,8 @@ function TopologyWorkspaceInner({
             void queryClient.invalidateQueries({ queryKey: ['diagrams', id] });
           }
         }}
-        onCreateDiagram={async (name, description) => {
-          await createMutation.mutateAsync({ name, description });
+        onCreateDiagram={async (name, description, environment) => {
+          await createMutation.mutateAsync({ name, description, environment });
         }}
         onRenameDiagram={async (id, name) => {
           await renameMutation.mutateAsync({ id, name });
@@ -533,6 +542,7 @@ function TopologyWorkspaceInner({
 
       <AddZoneModal
         isOpen={isZonePickerOpen}
+        diagramEnvironment={diagramEnvironment}
         existingZoneIdsInDiagram={diagramZones.map((dz) => dz.zoneId)}
         isBusy={isBusy}
         onClose={() => setIsZonePickerOpen(false)}
@@ -544,6 +554,7 @@ function TopologyWorkspaceInner({
       <AddComponentModal
         isOpen={componentPickerState.open}
         mode={componentPickerState.open ? componentPickerState.mode : 'add-to-canvas'}
+        diagramEnvironment={diagramEnvironment}
         isBusy={isBusy}
         onClose={() => setComponentPickerState({ open: false })}
         onSelectExisting={async (componentId) => {
@@ -565,6 +576,7 @@ function TopologyWorkspaceInner({
       <AddConnectionModal
         isOpen={connectionPickerState.open}
         mode={connectionPickerState.open ? connectionPickerState.mode : 'add-to-canvas'}
+        diagramEnvironment={diagramEnvironment}
         diagramComponentIds={diagramComponentIds}
         lockedEndpoints={
           connectionPickerState.open && connectionPickerState.mode !== 'add-to-canvas'

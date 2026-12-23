@@ -15,6 +15,8 @@ from app.schemas.component import (
     IPAddressCreateInput,
     IPAddressResponse,
     IPAddressUpdateInput,
+    IPConflictCheckRequest,
+    IPConflictCheckResponse,
     PaginatedComponentsResponse,
     SmartAddComponentsRequest,
     SmartAddComponentsResponse,
@@ -80,6 +82,18 @@ def smart_add_components(
     db: Session = Depends(get_db),
 ) -> SmartAddComponentsResponse:
     return ComponentService(db).smart_add_components(payload)
+
+
+@router.post(
+    "/check-ip-conflicts",
+    response_model=IPConflictCheckResponse,
+    summary="Check whether IP addresses are already used by active components in the same environment",
+)
+def check_ip_conflicts(
+    payload: IPConflictCheckRequest,
+    db: Session = Depends(get_db),
+) -> IPConflictCheckResponse:
+    return ComponentService(db).check_ip_conflicts(payload)
 
 
 @router.get(

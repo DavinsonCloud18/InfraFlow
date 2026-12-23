@@ -200,8 +200,8 @@ def test_full_phase2_cross_diagram_consistency_and_archive_lifecycle(client: Tes
     comp_id = comp["id"]
 
     # 2. Create two diagrams and place the SAME component on both
-    diag_a = client.post("/api/v1/diagrams", json={"name": "Diagram A"}).json()["id"]
-    diag_b = client.post("/api/v1/diagrams", json={"name": "Diagram B"}).json()["id"]
+    diag_a = client.post("/api/v1/diagrams", json={"name": "Diagram A", "environment": "production"}).json()["id"]
+    diag_b = client.post("/api/v1/diagrams", json={"name": "Diagram B", "environment": "production"}).json()["id"]
 
     node_a = client.post(
         f"/api/v1/diagrams/{diag_a}/nodes",
@@ -284,7 +284,7 @@ def test_full_phase2_cross_diagram_consistency_and_archive_lifecycle(client: Tes
     assert diag_a_archived["nodes"][0]["component"]["status"] == "archived"
     assert len(diag_a_archived["nodes"][0]["component"]["ip_addresses"]) == 3
 
-    diag_c = client.post("/api/v1/diagrams", json={"name": "Diagram C"}).json()["id"]
+    diag_c = client.post("/api/v1/diagrams", json={"name": "Diagram C", "environment": "production"}).json()["id"]
     blocked = client.post(
         f"/api/v1/diagrams/{diag_c}/nodes",
         json={"existing_component_id": comp_id, "position_x": 50.0, "position_y": 50.0},
@@ -336,7 +336,7 @@ def test_create_component_from_canvas_atomic_and_link_unlink_node(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    diag_id = client.post("/api/v1/diagrams", json={"name": "Canvas Creation"}).json()["id"]
+    diag_id = client.post("/api/v1/diagrams", json={"name": "Canvas Creation", "environment": "unspecified"}).json()["id"]
 
     # 1. Create new component and place node atomically via POST /diagrams/{id}/nodes
     created_node = client.post(
@@ -550,3 +550,55 @@ def test_permanent_delete_only_allowed_for_archived_components_zones_and_connect
     assert client.delete(f"/api/v1/zones/{z_id}").status_code == 204
     assert client.get(f"/api/v1/zones/{z_id}").status_code == 404
     assert client.get(f"/api/v1/components/{c2_id}").json()["zone_id"] is None
+
+
+def test_ip_conflict_soft_warning_check_endpoint(client: TestClient) -> None:
+    prod_comp = client.post(
+        "/api/v1/components",
+        json={
+            "name": "PROD-API-01",
+            "component_type": "application_server",
+            "environment": "production",
+            "ip_addresses": [{"address": "10.50.1.10", "is_primary": True}],
+        },
+    )
+    assert prod_comp.status_code == 201
+    prod_id = prod_comp.json()["id"]
+
+    # 1. Same environment -> detects conflict
+    res_same = client.post(
+        "/api/v1/components/check-ip-conflicts",
+        json={"environment": "production", "addresses": ["10.50.1.10"]},
+    )
+    assert res_same.status_code == 200
+    assert len(res_same.json()["conflicts"]) == 1
+    assert res_same.json()["conflicts"][0]["component_name"] == "PROD-API-01"
+
+    # 2. Excluding self (Edit mode) -> no conflict
+    res_self = client.post(
+        "/api/v1/components/check-ip-conflicts",
+        json={
+            "environment": "production",
+            "addresses": ["10.50.1.10"],
+            "exclude_component_id": prod_id,
+        },
+    )
+    assert res_self.status_code == 200
+    assert res_self.json()["conflicts"] == []
+
+    # 3. Different environment -> no conflict
+    res_diff_env = client.post(
+        "/api/v1/components/check-ip-conflicts",
+        json={"environment": "staging", "addresses": ["10.50.1.10"]},
+    )
+    assert res_diff_env.status_code == 200
+    assert res_diff_env.json()["conflicts"] == []
+
+    # 4. Archived component -> no conflict
+    client.post(f"/api/v1/components/{prod_id}/archive")
+    res_archived = client.post(
+        "/api/v1/components/check-ip-conflicts",
+        json={"environment": "production", "addresses": ["10.50.1.10"]},
+    )
+    assert res_archived.status_code == 200
+    assert res_archived.json()["conflicts"] == []

@@ -185,3 +185,21 @@ export async function smartAddComponents(
     body: JSON.stringify(payload),
   });
 }
+
+export interface IpConflictItemDto {
+  address: string;
+  component_id: string;
+  component_name: string;
+  component_type: ComponentType;
+}
+
+export async function checkComponentIpConflicts(payload: {
+  environment: EnvironmentType;
+  addresses: string[];
+  exclude_component_id?: string | null;
+}): Promise<{ conflicts: IpConflictItemDto[] }> {
+  return apiRequest<{ conflicts: IpConflictItemDto[] }>('/components/check-ip-conflicts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

@@ -62,6 +62,26 @@ export function useTopologyShortcuts({ onSave, enabled }: UseTopologyShortcutsOp
         return;
       }
 
+      if (mod && key === 'c') {
+        const hasTextSelection = Boolean(window.getSelection()?.toString());
+        if (
+          !hasTextSelection &&
+          (store.selectedNodeIds.length > 0 || store.selectedAnnotationIds.length > 0)
+        ) {
+          event.preventDefault();
+          store.copySelection();
+        }
+        return;
+      }
+
+      if (mod && key === 'v') {
+        if (store.clipboard) {
+          event.preventDefault();
+          store.pasteClipboard();
+        }
+        return;
+      }
+
       if (mod && key === 'd') {
         event.preventDefault();
         store.duplicateSelection();
@@ -84,7 +104,7 @@ export function useTopologyShortcuts({ onSave, enabled }: UseTopologyShortcutsOp
         if (
           store.selectedNodeIds.length > 0 ||
           store.selectedEdgeIds.length > 0 ||
-          store.selectedAnnotationId !== null
+          store.selectedAnnotationIds.length > 0
         ) {
           event.preventDefault();
           store.requestDeleteSelection();

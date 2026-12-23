@@ -132,12 +132,14 @@ export interface AnnotationStyleData {
   stroke_width?: number | null;
   font_size?: number | null;
   opacity?: number | null;
+  group_id?: string | null;
 }
 
 export interface ZoneVisualSettings {
   border_style?: StrokeStyle | null;
   opacity?: number | null;
   collapsed?: boolean | null;
+  group_id?: string | null;
 }
 
 export interface TopologyDiagramZone {

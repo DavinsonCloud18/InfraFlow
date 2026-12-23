@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 export const componentTypeSchema = z.enum([
+  'physical_machine',
+  'virtual_machine',
   'application_server',
   'web_server',
   'database_server',
@@ -33,6 +35,7 @@ export const ipAddressTypeSchema = z.enum(['ipv4', 'ipv6']);
 export const ipAddressDtoSchema = z.object({
   id: z.string(),
   component_id: z.string(),
+  environment_assignment_id: z.string().nullable().optional().default(null),
   address: z.string(),
   address_type: ipAddressTypeSchema,
   label: z.string().nullable(),
@@ -62,6 +65,9 @@ export const componentLinkSummarySchema = z.object({
   status: componentStatusSchema,
   primary_ip: z.string().nullable(),
   ip_addresses: z.array(ipAddressDtoSchema),
+  assigned_environments: z.array(environmentTypeSchema).optional().default([]),
+  hosted_on_name: z.string().nullable().optional().default(null),
+  shared_infrastructure: z.boolean().optional().default(false),
 });
 
 export const componentSummaryDtoSchema = z.object({
@@ -79,6 +85,9 @@ export const componentSummaryDtoSchema = z.object({
   primary_ip: z.string().nullable(),
   ip_count: z.number(),
   diagram_count: z.number(),
+  assigned_environments: z.array(environmentTypeSchema).optional().default([]),
+  hosted_on_name: z.string().nullable().optional().default(null),
+  shared_infrastructure: z.boolean().optional().default(false),
   created_at: z.string(),
   updated_at: z.string(),
   archived_at: z.string().nullable(),
@@ -128,6 +137,7 @@ export function isValidIpAddress(value: string): boolean {
 }
 
 export const ipInputRowSchema = z.object({
+  ip_id: z.string().optional(),
   address: z
     .string()
     .trim()

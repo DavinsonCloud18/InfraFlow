@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.component import ComponentIPAddress, InfrastructureComponent
 from app.models.diagram import DiagramNode
+from app.models.hosting import ComponentEnvironmentAssignment, HostingRelationship
 
 
 class ComponentRepository:
@@ -30,7 +31,15 @@ class ComponentRepository:
         if component_type:
             filters.append(InfrastructureComponent.component_type == component_type)
         if environment:
-            filters.append(InfrastructureComponent.environment == environment)
+            # Phase 9: match components having an ACTIVE assignment for this environment
+            env_assigned = exists(
+                select(1).where(
+                    ComponentEnvironmentAssignment.component_id == InfrastructureComponent.id,
+                    ComponentEnvironmentAssignment.environment == environment,
+                    ComponentEnvironmentAssignment.status == "active",
+                )
+            )
+            filters.append(env_assigned)
         if status and status != "all":
             filters.append(InfrastructureComponent.status == status)
 
@@ -72,6 +81,11 @@ class ComponentRepository:
                 selectinload(InfrastructureComponent.ip_addresses),
                 selectinload(InfrastructureComponent.diagram_nodes),
                 selectinload(InfrastructureComponent.zone),
+                selectinload(InfrastructureComponent.environment_assignments),
+                selectinload(InfrastructureComponent.hosted_by_relationships).selectinload(
+                    HostingRelationship.host_component
+                ),
+                selectinload(InfrastructureComponent.hosting_relationships),
             )
             .order_by(order_expr, InfrastructureComponent.id.asc())
             .offset((page - 1) * page_size)
@@ -93,6 +107,11 @@ class ComponentRepository:
             .options(
                 selectinload(InfrastructureComponent.ip_addresses),
                 selectinload(InfrastructureComponent.zone),
+                selectinload(InfrastructureComponent.environment_assignments),
+                selectinload(InfrastructureComponent.hosted_by_relationships).selectinload(
+                    HostingRelationship.host_component
+                ),
+                selectinload(InfrastructureComponent.hosting_relationships),
                 selectinload(InfrastructureComponent.diagram_nodes).selectinload(
                     DiagramNode.diagram
                 ),
@@ -117,12 +136,21 @@ class ComponentRepository:
         return self._session.execute(stmt).scalar_one_or_none()
 
     def has_duplicate_ip(
-        self, component_id: str, address: str, *, exclude_ip_id: str | None = None
+        self,
+        component_id: str,
+        address: str,
+        *,
+        environment_assignment_id: str | None = None,
+        exclude_ip_id: str | None = None,
     ) -> bool:
         stmt = select(ComponentIPAddress.id).where(
             ComponentIPAddress.component_id == component_id,
             ComponentIPAddress.address == address,
         )
+        if environment_assignment_id is not None:
+            stmt = stmt.where(
+                ComponentIPAddress.environment_assignment_id == environment_assignment_id
+            )
         if exclude_ip_id is not None:
             stmt = stmt.where(ComponentIPAddress.id != exclude_ip_id)
         return self._session.execute(stmt).scalar_one_or_none() is not None

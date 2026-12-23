@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpDown, ChevronLeft, ChevronRight, Copy, Plus, Search, Sparkles } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { ComponentDetailDrawer } from '@/modules/inventory/components/ComponentDetailDrawer';
-import { ComponentFormModal } from '@/modules/inventory/components/ComponentFormModal';
+import {
+  ComponentFormModal,
+  type EditableIpPayload,
+} from '@/modules/inventory/components/ComponentFormModal';
 import { ComponentTypeIcon } from '@/modules/inventory/components/ComponentTypeIcon';
 import { SmartAddComponentsModal } from '@/modules/inventory/components/SmartAddComponentsModal';
 import {
@@ -13,10 +16,13 @@ import {
   getEnvironmentDisplay,
 } from '@/modules/inventory/constants';
 import {
+  addComponentIp,
   createComponent,
+  deleteComponentIp,
   getComponent,
   listComponents,
   updateComponent,
+  updateComponentIp,
 } from '@/modules/inventory/services/componentsApi';
 import type {
   ComponentDetailDto,
@@ -74,8 +80,7 @@ export function InventoryPage({
       setDuplicateTemplate({
         ...detail,
         name: suggestDuplicateName(detail.name),
-        hostname: null,
-        ip_addresses: [],
+        ip_addresses: detail.ip_addresses.map((ip) => ({ ...ip })),
       });
     } finally {
       setDuplicatingId(null);
@@ -114,9 +119,63 @@ export function InventoryPage({
   });
 
   const editMutation = useMutation({
-    mutationFn: ({ id, payload }: { id: string; payload: Parameters<typeof updateComponent>[1] }) =>
-      updateComponent(id, payload),
-    onSuccess: () => invalidateAll(),
+    mutationFn: async ({
+      id,
+      payload,
+      originalIps,
+      nextIps,
+    }: {
+      id: string;
+      payload: Parameters<typeof updateComponent>[1];
+      originalIps: ComponentDetailDto['ip_addresses'];
+      nextIps: EditableIpPayload[];
+    }) => {
+      await updateComponent(id, payload);
+
+      const originalById = new Map(originalIps.map((ip) => [ip.id, ip]));
+      const keptIds = new Set(nextIps.map((ip) => ip.ip_id).filter((v): v is string => Boolean(v)));
+
+      // 1. Delete removed IPs
+      for (const orig of originalIps) {
+        if (!keptIds.has(orig.id)) {
+          await deleteComponentIp(id, orig.id);
+        }
+      }
+
+      // 2. Update existing IPs whose address/label/primary flag changed
+      for (const row of nextIps) {
+        if (row.ip_id) {
+          const orig = originalById.get(row.ip_id);
+          if (
+            orig &&
+            (orig.address !== row.address ||
+              (orig.label ?? null) !== row.label ||
+              orig.is_primary !== row.is_primary)
+          ) {
+            await updateComponentIp(id, row.ip_id, {
+              address: row.address,
+              label: row.label,
+              is_primary: row.is_primary,
+            });
+          }
+        }
+      }
+
+      // 3. Add newly created IPs
+      for (const row of nextIps) {
+        if (!row.ip_id) {
+          await addComponentIp(id, {
+            address: row.address,
+            label: row.label,
+            is_primary: row.is_primary,
+          });
+        }
+      }
+    },
+    onSuccess: () => {
+      invalidateAll();
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
   });
 
   const toggleSort = (col: ComponentSortBy) => {
@@ -360,6 +419,12 @@ export function InventoryPage({
                               {item.hostname}
                             </div>
                           ) : null}
+                          {item.hosted_on_name ? (
+                            <div className="mt-0.5 text-[10px] text-indigo-600 dark:text-indigo-400">
+                              Hosted on: {item.hosted_on_name}
+                              {item.shared_infrastructure ? ' • Shared' : ''}
+                            </div>
+                          ) : null}
                         </div>
                       </div>
                     </td>
@@ -367,7 +432,20 @@ export function InventoryPage({
                       {getComponentTypeDisplay(item.component_type, item.custom_type_label)}
                     </td>
                     <td className="px-4 py-2.5 text-foreground">
-                      {getEnvironmentDisplay(item.environment, item.custom_environment_label)}
+                      {item.assigned_environments && item.assigned_environments.length > 1 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {item.assigned_environments.map((env) => (
+                            <span
+                              key={env}
+                              className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium"
+                            >
+                              {getEnvironmentDisplay(env)}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        getEnvironmentDisplay(item.environment, item.custom_environment_label)
+                      )}
                     </td>
                     <td className="px-4 py-2.5">
                       {item.primary_ip ? (
@@ -490,9 +568,14 @@ export function InventoryPage({
         initialData={editingComponent}
         isSubmitting={editMutation.isPending}
         onClose={() => setEditingComponent(null)}
-        onSubmitEdit={async (payload) => {
+        onSubmitEdit={async (payload, ipAddresses) => {
           if (!editingComponent) return;
-          await editMutation.mutateAsync({ id: editingComponent.id, payload });
+          await editMutation.mutateAsync({
+            id: editingComponent.id,
+            payload,
+            originalIps: editingComponent.ip_addresses,
+            nextIps: ipAddresses,
+          });
         }}
       />
 

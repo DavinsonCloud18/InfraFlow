@@ -11,6 +11,7 @@ from app.database.base import Base
 if TYPE_CHECKING:
     from app.models.component import InfrastructureComponent
     from app.models.diagram import DiagramEdge
+    from app.models.hosting import ComponentEnvironmentAssignment
 
 
 def utc_now() -> datetime:
@@ -24,6 +25,9 @@ class Connection(Base):
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     name: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    environment: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="unspecified", index=True
+    )
     source_component_id: Mapped[str] = mapped_column(
         String(64),
         ForeignKey("infrastructure_components.id", ondelete="RESTRICT"),
@@ -34,6 +38,18 @@ class Connection(Base):
         String(64),
         ForeignKey("infrastructure_components.id", ondelete="RESTRICT"),
         nullable=False,
+        index=True,
+    )
+    source_assignment_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("component_environment_assignments.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    destination_assignment_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("component_environment_assignments.id", ondelete="RESTRICT"),
+        nullable=True,
         index=True,
     )
     purpose: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -54,6 +70,14 @@ class Connection(Base):
     destination_component: Mapped[InfrastructureComponent] = relationship(
         "InfrastructureComponent",
         foreign_keys=[destination_component_id],
+    )
+    source_assignment: Mapped[ComponentEnvironmentAssignment | None] = relationship(
+        "ComponentEnvironmentAssignment",
+        foreign_keys=[source_assignment_id],
+    )
+    destination_assignment: Mapped[ComponentEnvironmentAssignment | None] = relationship(
+        "ComponentEnvironmentAssignment",
+        foreign_keys=[destination_assignment_id],
     )
     ports: Mapped[list[ConnectionPort]] = relationship(
         "ConnectionPort",

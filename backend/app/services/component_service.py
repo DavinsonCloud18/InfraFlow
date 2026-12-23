@@ -4,10 +4,12 @@ import math
 from uuid import uuid4
 
 from fastapi import status
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import InfraFlowError
 from app.models.component import ComponentIPAddress, InfrastructureComponent, utc_now
+from app.models.hosting import ComponentEnvironmentAssignment, HostingRelationship
 from app.repositories.component_repository import ComponentRepository
 from app.repositories.zone_repository import ZoneRepository
 from app.schemas.component import (
@@ -21,6 +23,9 @@ from app.schemas.component import (
     IPAddressCreateInput,
     IPAddressResponse,
     IPAddressUpdateInput,
+    IPConflictCheckRequest,
+    IPConflictCheckResponse,
+    IPConflictItem,
     LinkedDiagramRef,
     PaginatedComponentsResponse,
     SmartAddComponentsRequest,
@@ -34,6 +39,8 @@ from app.schemas.diagram import VisualNodeType
 def map_component_type_to_visual_type(component_type: ComponentType | str) -> VisualNodeType:
     """Map an infrastructure component classification to a default Phase 1 visual node category."""
     mapping: dict[str, VisualNodeType] = {
+        "physical_machine": "generic_server",
+        "virtual_machine": "generic_server",
         "application_server": "generic_server",
         "web_server": "generic_server",
         "database_server": "generic_server",
@@ -59,11 +66,39 @@ def get_primary_ip_address(component: InfrastructureComponent) -> str | None:
     return component.ip_addresses[0].address
 
 
+def _extract_hosting_hints(
+    component: InfrastructureComponent,
+) -> tuple[list[str], str | None, bool]:
+    active_envs = list(
+        dict.fromkeys(
+            a.environment
+            for a in getattr(component, "environment_assignments", [])
+            if a.status == "active"
+        )
+    )
+    if not active_envs and component.environment:
+        active_envs = [component.environment]
+
+    hosted_on_name: str | None = None
+    active_parent_rels = [
+        r for r in getattr(component, "hosted_by_relationships", []) if r.status == "active"
+    ]
+    if active_parent_rels and active_parent_rels[0].host_component is not None:
+        hosted_on_name = active_parent_rels[0].host_component.name
+
+    active_child_rels = [
+        r for r in getattr(component, "hosting_relationships", []) if r.status == "active"
+    ]
+    shared_infra = len(active_child_rels) > 1 or len(active_envs) > 1
+    return active_envs, hosted_on_name, shared_infra
+
+
 def build_component_link_summary(component: InfrastructureComponent) -> ComponentLinkSummary:
     sorted_ips = sorted(
         component.ip_addresses,
         key=lambda ip: (not ip.is_primary, ip.created_at, ip.id),
     )
+    assigned_envs, hosted_on_name, shared_infra = _extract_hosting_hints(component)
     return ComponentLinkSummary(
         id=component.id,
         name=component.name,
@@ -79,11 +114,15 @@ def build_component_link_summary(component: InfrastructureComponent) -> Componen
         status=component.status,  # type: ignore[arg-type]
         primary_ip=get_primary_ip_address(component),
         ip_addresses=[IPAddressResponse.model_validate(ip) for ip in sorted_ips],
+        assigned_environments=assigned_envs,  # type: ignore[arg-type]
+        hosted_on_name=hosted_on_name,
+        shared_infrastructure=shared_infra,
     )
 
 
 def _to_summary_response(component: InfrastructureComponent) -> ComponentSummaryResponse:
     unique_diagram_ids = {node.diagram_id for node in component.diagram_nodes}
+    assigned_envs, hosted_on_name, shared_infra = _extract_hosting_hints(component)
     return ComponentSummaryResponse(
         id=component.id,
         name=component.name,
@@ -99,6 +138,9 @@ def _to_summary_response(component: InfrastructureComponent) -> ComponentSummary
         primary_ip=get_primary_ip_address(component),
         ip_count=len(component.ip_addresses),
         diagram_count=len(unique_diagram_ids),
+        assigned_environments=assigned_envs,  # type: ignore[arg-type]
+        hosted_on_name=hosted_on_name,
+        shared_infrastructure=shared_infra,
         created_at=component.created_at,
         updated_at=component.updated_at,
         archived_at=component.archived_at,
@@ -249,11 +291,31 @@ class ComponentService:
         self._repo.add_component(component)
         self._session.flush()
 
+        # Phase 9: Create initial ComponentEnvironmentAssignment automatically
+        initial_assignment = ComponentEnvironmentAssignment(
+            id=f"asgn_{uuid4().hex[:16]}",
+            component_id=component.id,
+            environment=payload.environment,
+            custom_environment_label=payload.custom_environment_label
+            if payload.environment == "other"
+            else None,
+            zone_id=payload.zone_id,
+            owner=payload.owner,
+            description=payload.description,
+            status="active",
+            archived_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        self._session.add(initial_assignment)
+        self._session.flush()
+
         for ip_in in payload.ip_addresses:
             normalized_addr, addr_type = parse_and_normalize_ip(ip_in.address)
             ip_record = ComponentIPAddress(
                 id=f"ip_{uuid4().hex[:16]}",
                 component_id=component.id,
+                environment_assignment_id=ip_in.environment_assignment_id or initial_assignment.id,
                 address=normalized_addr,
                 address_type=addr_type,
                 label=ip_in.label,
@@ -401,6 +463,17 @@ class ComponentService:
             component.custom_environment_label = None
         component.updated_at = utc_now()
 
+        # Keep primary active environment assignment synced when environment/zone_id updated directly
+        active_asgns = [a for a in component.environment_assignments if a.status == "active"]
+        if active_asgns and ("environment" in fields_set or "zone_id" in fields_set):
+            primary_asgn = active_asgns[0]
+            if "environment" in fields_set:
+                primary_asgn.environment = component.environment
+                primary_asgn.custom_environment_label = component.custom_environment_label
+            if "zone_id" in fields_set:
+                primary_asgn.zone_id = component.zone_id
+            primary_asgn.updated_at = component.updated_at
+
         try:
             self._session.commit()
             self._session.expire_all()
@@ -543,6 +616,14 @@ class ComponentService:
                     DiscoveryImportRecord.component_id == component_id
                 )
             )
+            self._session.execute(
+                delete(HostingRelationship).where(
+                    or_(
+                        HostingRelationship.host_component_id == component_id,
+                        HostingRelationship.hosted_component_id == component_id,
+                    )
+                )
+            )
 
             self._session.delete(component)
             self._session.commit()
@@ -561,10 +642,28 @@ class ComponentService:
                 status_code=status.HTTP_404_NOT_FOUND,
             )
 
+        target_assignment_id = payload.environment_assignment_id
+        if target_assignment_id is not None:
+            matching_asgn = next(
+                (a for a in component.environment_assignments if a.id == target_assignment_id),
+                None,
+            )
+            if matching_asgn is None:
+                raise InfraFlowError(
+                    "Referenced environment assignment does not belong to this component.",
+                    code="ASSIGNMENT_NOT_FOUND",
+                    status_code=status.HTTP_404_NOT_FOUND,
+                )
+        else:
+            active_asgns = [a for a in component.environment_assignments if a.status == "active"]
+            target_assignment_id = active_asgns[0].id if active_asgns else None
+
         normalized_addr, addr_type = parse_and_normalize_ip(payload.address)
-        if self._repo.has_duplicate_ip(component_id, normalized_addr):
+        if self._repo.has_duplicate_ip(
+            component_id, normalized_addr, environment_assignment_id=target_assignment_id
+        ):
             raise InfraFlowError(
-                "This IP address is already registered on the component.",
+                "This IP address is already registered on this component assignment.",
                 code="DUPLICATE_IP_ADDRESS",
                 status_code=status.HTTP_409_CONFLICT,
             )
@@ -575,13 +674,14 @@ class ComponentService:
         try:
             if should_be_primary:
                 for existing in component.ip_addresses:
-                    if existing.is_primary:
+                    if existing.is_primary and existing.environment_assignment_id == target_assignment_id:
                         existing.is_primary = False
                         existing.updated_at = now
 
             ip_record = ComponentIPAddress(
                 id=f"ip_{uuid4().hex[:16]}",
                 component_id=component.id,
+                environment_assignment_id=target_assignment_id,
                 address=normalized_addr,
                 address_type=addr_type,
                 label=payload.label,
@@ -692,3 +792,62 @@ class ComponentService:
         except Exception:
             self._session.rollback()
             raise
+
+    def check_ip_conflicts(self, payload: IPConflictCheckRequest) -> IPConflictCheckResponse:
+        """Return active components in the same environment already using any of the given IPs."""
+        normalized_map: dict[str, str] = {}
+        for raw in payload.addresses:
+            cleaned = raw.strip()
+            if not cleaned:
+                continue
+            try:
+                norm, _ = parse_and_normalize_ip(cleaned)
+                normalized_map[norm] = norm
+            except ValueError:
+                continue
+
+        if not normalized_map:
+            return IPConflictCheckResponse(conflicts=[])
+
+        stmt = (
+            select(ComponentIPAddress, InfrastructureComponent)
+            .join(
+                InfrastructureComponent,
+                ComponentIPAddress.component_id == InfrastructureComponent.id,
+            )
+            .outerjoin(
+                ComponentEnvironmentAssignment,
+                ComponentIPAddress.environment_assignment_id == ComponentEnvironmentAssignment.id,
+            )
+            .where(
+                InfrastructureComponent.status == "active",
+                ComponentIPAddress.address.in_(list(normalized_map.keys())),
+                or_(
+                    (ComponentEnvironmentAssignment.environment == payload.environment)
+                    & (ComponentEnvironmentAssignment.status == "active"),
+                    ComponentIPAddress.environment_assignment_id.is_(None)
+                    & (InfrastructureComponent.environment == payload.environment),
+                ),
+            )
+            .order_by(InfrastructureComponent.name.asc())
+        )
+        if payload.exclude_component_id:
+            stmt = stmt.where(InfrastructureComponent.id != payload.exclude_component_id)
+
+        rows = self._session.execute(stmt).all()
+        seen: set[tuple[str, str]] = set()
+        conflicts: list[IPConflictItem] = []
+        for ip_row, comp_row in rows:
+            key = (ip_row.address, comp_row.id)
+            if key in seen:
+                continue
+            seen.add(key)
+            conflicts.append(
+                IPConflictItem(
+                    address=ip_row.address,
+                    component_id=comp_row.id,
+                    component_name=comp_row.name,
+                    component_type=comp_row.component_type,  # type: ignore[arg-type]
+                )
+            )
+        return IPConflictCheckResponse(conflicts=conflicts)
